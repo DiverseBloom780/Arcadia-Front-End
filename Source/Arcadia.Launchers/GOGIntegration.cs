@@ -60,7 +60,7 @@ namespace Arcadia.Launchers
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error scanning GOG games: {ex.Message}");
+                throw new InvalidOperationException("GOG library scan failed.", ex);
             }
 
             return games;

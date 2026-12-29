@@ -1,5 +1,7 @@
 # Arcadia Frontend Launcher - Project Summary
 
+> **Documentation status:** This is a historical concept/summary document and includes aspirational claims. For verified current implementation, use [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md) and [docs/COMPATIBILITY_MATRIX.md](docs/COMPATIBILITY_MATRIX.md).
+
 ## Overview
 
 Arcadia is a comprehensive, high-performance frontend launcher system designed to replace and improve upon Hyperspin Attraction. Built from the ground up in C# with WPF and DirectX, Arcadia provides a visually stunning, highly customizable interface for managing and launching games from multiple sources including emulators, Steam, GOG, Epic Games, and TeknoParrot.

@@ -47,3 +47,6 @@ Based on the user's detailed requirements and the research, Arcadia aims to comb
 8.  **Smart Multiplayer Helper:** Detects multiplayer-capable games, creates co-op/4-player playlists, and pre-configures multiple controllers.
 
 This research confirms the feasibility of the user's vision by drawing inspiration from existing solutions while focusing on direct launching, comprehensive PC game integration, and innovative AI-driven features for an enhanced user experience.
+# Documentation status
+
+This is earlier research. Current LAN Play provider research and implementation state are maintained in [docs/LAN_PLAY.md](docs/LAN_PLAY.md).

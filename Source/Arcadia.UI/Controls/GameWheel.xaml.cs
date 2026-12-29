@@ -13,8 +13,9 @@ namespace Arcadia.UI.Controls
 {
     public enum WheelOrientation { Vertical, Horizontal, Curved }
 
-    public partial class GameWheel : UserControl
+    public partial class GameWheel : UserControl, IDisposable
     {
+        private bool _disposed;
         public WheelOrientation Orientation { get; set; } = WheelOrientation.Curved;
         public double Zoom { get; set; } = 1.0;
         public double TargetZoom { get; set; } = 1.0;
@@ -39,18 +40,29 @@ namespace Arcadia.UI.Controls
             InitializeComponent();
             this.Loaded += GameWheel_Loaded;
             this.KeyDown += GameWheel_KeyDown;
+            this.Unloaded += (_, _) => Dispose();
             CompositionTarget.Rendering += OnRendering;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            CompositionTarget.Rendering -= OnRendering;
+            _scrollSound.Close();
+            _selectSound.Close();
         }
 
         private void GameWheel_Loaded(object sender, RoutedEventArgs e)
         {
+            if (_disposed) return;
             Focus();
             RenderWheel();
         }
 
-        private void OnRendering(object sender, EventArgs e)
+        private void OnRendering(object? sender, EventArgs e)
         {
-            if (_items.Count == 0) return;
+            if (_disposed || _items.Count == 0) return;
 
             _velocity *= Friction;
             double snapForce = (_targetOffset - _offset) * SnapStrength;
@@ -65,6 +77,7 @@ namespace Arcadia.UI.Controls
 
         public void SetItems<T>(List<T> items) where T : class
         {
+            if (_disposed) return;
             _items = items.Cast<object>().ToList();
             _offset = 0;
             _targetOffset = 0;
@@ -317,6 +330,7 @@ namespace Arcadia.UI.Controls
 
         public void InputHit(bool up)
         {
+            if (_disposed) return;
             if (up) _targetOffset--;
             else _targetOffset++;
             PlayScrollSound();
@@ -325,7 +339,7 @@ namespace Arcadia.UI.Controls
 
         private void GameWheel_KeyDown(object sender, KeyEventArgs e)
         {
-            if (_items.Count == 0) return;
+            if (_disposed || _items.Count == 0) return;
 
             // Handle Alphabetical Jumps
             if (e.Key >= Key.A && e.Key <= Key.Z)

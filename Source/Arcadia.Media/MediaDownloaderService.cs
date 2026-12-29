@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Arcadia.Core.Models;
 using Arcadia.Core.Services;
@@ -9,113 +12,360 @@ using Newtonsoft.Json.Linq;
 
 namespace Arcadia.Media
 {
+    /// <summary>Result of one manual or background artwork download for a single game.</summary>
+    public sealed class MediaDownloadOutcome
+    {
+        public List<string> Downloaded { get; } = new();
+        public List<string> ChangedColumns { get; } = new();
+        public List<string> Providers { get; } = new();
+        public List<string> Errors { get; } = new();
+        public bool Updated => ChangedColumns.Count > 0;
+        public string Message { get; set; } = string.Empty;
+    }
+
     public class MediaDownloaderService
     {
-        private static readonly HttpClient Client = CreateClient();
-        private readonly ImageCacheManager _cacheManager = new();
+        private static readonly string[] AllowedVideoExtensions = { ".mp4", ".m4v", ".wmv", ".avi", ".mkv", ".webm", ".mov" };
+        private readonly HttpClient _client;
+        private readonly ImageCacheManager _cacheManager;
         private readonly MediaSettings _settings;
+        private readonly ApplicationDataPaths _dataPaths;
 
-        public MediaDownloaderService(MediaSettings? settings = null)
+        public MediaDownloaderService(ApplicationDataPaths dataPaths, MediaSettings? settings = null, HttpClient? httpClient = null)
         {
-            _settings = settings ?? new MediaSettings
-            {
-                ScreenScraperDeveloperId = Environment.GetEnvironmentVariable("ARCADIA_SCREENSCRAPER_DEVID") ?? string.Empty,
-                ScreenScraperDeveloperPassword = Environment.GetEnvironmentVariable("ARCADIA_SCREENSCRAPER_DEVPASSWORD") ?? string.Empty,
-                ScreenScraperUsername = Environment.GetEnvironmentVariable("ARCADIA_SCREENSCRAPER_USER") ?? string.Empty,
-                ScreenScraperPassword = Environment.GetEnvironmentVariable("ARCADIA_SCREENSCRAPER_PASSWORD") ?? string.Empty
-            };
+            _dataPaths = dataPaths ?? throw new ArgumentNullException(nameof(dataPaths));
+            _settings = settings ?? new MediaSettings();
+            _client = httpClient ?? CreateClient();
+            _cacheManager = new ImageCacheManager(dataPaths, _client);
         }
 
-        public async Task<bool> DownloadMetadataAsync(Game game)
+        /// <summary>Downloads missing media; returns true when at least one reference changed.</summary>
+        public async Task<bool> DownloadMetadataAsync(Game game, CancellationToken cancellationToken = default)
+        {
+            var outcome = await DownloadArtworkAsync(game, cancellationToken);
+            return outcome.Updated;
+        }
+
+        /// <summary>
+        /// Downloads missing box art, fan art, logos and video themes for one title. Existing files are never
+        /// overwritten. Steam, GOG and libretro thumbnails need no credentials; ScreenScraper is optional.
+        /// </summary>
+        public async Task<MediaDownloadOutcome> DownloadArtworkAsync(Game game, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(game);
+            _dataPaths.ValidateIsolation();
+            var outcome = new MediaDownloadOutcome();
+            bool needBox = Needs(game, "BoxArtPath", _settings.DownloadBoxArt);
+            bool needFan = Needs(game, "FanArtPath", _settings.DownloadFanArt);
+            bool needLogo = Needs(game, "LogoPath", _settings.DownloadLogos);
+            bool needVideo = Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview);
+            if (!needBox && !needFan && !needLogo && !needVideo)
+            {
+                outcome.Message = "This title already has all selected artwork.";
+                return outcome;
+            }
+
+            if (game.LaunchType == LaunchType.Steam && !string.IsNullOrWhiteSpace(game.LauncherId))
+                await DownloadSteamMediaAsync(game, outcome, cancellationToken);
+            else if (game.LaunchType == LaunchType.GOG && long.TryParse(game.LauncherId, out long gogProductId))
+                await DownloadGogMediaAsync(game, gogProductId, outcome, cancellationToken);
+
+            bool remainingImages = Needs(game, "BoxArtPath", _settings.DownloadBoxArt) ||
+                                   Needs(game, "FanArtPath", _settings.DownloadFanArt) ||
+                                   Needs(game, "LogoPath", _settings.DownloadLogos);
+            bool remainingVideo = Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview);
+
+            if (HasScreenScraperCredentials && (remainingImages || remainingVideo))
+                await DownloadScreenScraperMediaAsync(game, outcome, cancellationToken);
+
+            remainingImages = Needs(game, "BoxArtPath", _settings.DownloadBoxArt) ||
+                              Needs(game, "FanArtPath", _settings.DownloadFanArt) ||
+                              Needs(game, "LogoPath", _settings.DownloadLogos);
+            if (remainingImages && LibretroArtworkCatalog.GetRepository(game.Platform) is string repository)
+                await DownloadLibretroMediaAsync(game, repository, outcome, cancellationToken);
+
+            outcome.Message = BuildMessage(game, outcome, needBox, needFan, needLogo, needVideo);
+            return outcome;
+        }
+
+        /// <summary>
+        /// Copies a user-selected video into Arcadia's media folder and returns the stored path.
+        /// An existing theme file for the same game is backed up before replacement.
+        /// </summary>
+        public string ImportLocalVideoTheme(Game game, string sourcePath)
+        {
+            ArgumentNullException.ThrowIfNull(game);
+            _dataPaths.ValidateIsolation();
+            if (string.IsNullOrWhiteSpace(sourcePath)) throw new ArgumentException("Choose a video file.", nameof(sourcePath));
+            string fullSource = Path.GetFullPath(sourcePath);
+            if (!File.Exists(fullSource)) throw new FileNotFoundException("The video file does not exist.", fullSource);
+            string extension = Path.GetExtension(fullSource).ToLowerInvariant();
+            if (!AllowedVideoExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Choose an MP4, M4V, WMV, AVI, MKV, WEBM or MOV video file.");
+            if (new FileInfo(fullSource).Length == 0)
+                throw new InvalidOperationException("The video file is empty.");
+
+            string directory = Path.Combine(_dataPaths.MediaDirectory, "VideoThemes");
+            Directory.CreateDirectory(directory);
+            string safeId = new string((game.Id ?? string.Empty).Where(value => char.IsLetterOrDigit(value) || value is '_' or '-').ToArray());
+            if (safeId.Length == 0) safeId = "game";
+            if (safeId.Length > 80) safeId = safeId[..80];
+            string destination = Path.Combine(directory, safeId + extension);
+            if (string.Equals(fullSource, destination, StringComparison.OrdinalIgnoreCase)) return destination;
+
+            if (File.Exists(destination))
+            {
+                string backup = destination + ".bak." + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff");
+                File.Copy(destination, backup, overwrite: false);
+            }
+            string temporaryPath = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.Copy(fullSource, temporaryPath, overwrite: false);
+                File.Move(temporaryPath, destination, overwrite: true);
+                return destination;
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            }
+        }
+
+        public static bool IsSupportedVideoFile(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            return AllowedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+        }
+
+        private async Task DownloadSteamMediaAsync(Game game, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
+        {
+            string id = game.LauncherId;
+            if (Needs(game, "BoxArtPath", _settings.DownloadBoxArt))
+            {
+                string? box = await TryDownloadFirstAsync(game, outcome, "BoxArt", cancellationToken,
+                    $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/library_600x900_2x.jpg",
+                    $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/header.jpg");
+                if (Assign(game, outcome, "BoxArtPath", box, "box art")) RecordProvider(outcome, "Steam");
+                if (Needs(game, "LogoPath", _settings.DownloadLogos) && Assign(game, outcome, "LogoPath", box, "logo"))
+                    RecordProvider(outcome, "Steam");
+            }
+            if (Needs(game, "FanArtPath", _settings.DownloadFanArt))
+            {
+                string? fan = await TryDownloadFirstAsync(game, outcome, "FanArt", cancellationToken,
+                    $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/library_hero.jpg",
+                    $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/header.jpg");
+                if (Assign(game, outcome, "FanArtPath", fan, "fan art")) RecordProvider(outcome, "Steam");
+            }
+        }
+
+        private async Task DownloadGogMediaAsync(Game game, long productId, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
         {
             try
             {
-                return game.LaunchType == LaunchType.GOG
-                    ? await DownloadGogMediaAsync(game)
-                    : game.LaunchType == LaunchType.Steam
-                        ? await DownloadSteamMediaAsync(game)
-                        : await DownloadScreenScraperMediaAsync(game);
+                using var response = await _client.GetAsync($"https://api.gog.com/products/{productId}", cancellationToken);
+                if (!response.IsSuccessStatusCode) return;
+                var json = JObject.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                var images = json["images"];
+                if (Needs(game, "BoxArtPath", _settings.DownloadBoxArt))
+                {
+                    string? box = await TryDownloadFirstAsync(game, outcome, "BoxArt", cancellationToken, FindUrl(images, "boxart", "cover", "vertical", "icon"));
+                    if (Assign(game, outcome, "BoxArtPath", box, "box art")) RecordProvider(outcome, "GOG");
+                }
+                if (Needs(game, "FanArtPath", _settings.DownloadFanArt))
+                {
+                    string? fan = await TryDownloadFirstAsync(game, outcome, "FanArt", cancellationToken, FindUrl(images, "background", "backdrop", "logo"));
+                    if (Assign(game, outcome, "FanArtPath", fan, "fan art")) RecordProvider(outcome, "GOG");
+                }
+                if (Needs(game, "LogoPath", _settings.DownloadLogos))
+                {
+                    string? logo = await TryDownloadFirstAsync(game, outcome, "Logo", cancellationToken, FindUrl(images, "logo", "icon"));
+                    if (Assign(game, outcome, "LogoPath", logo, "logo")) RecordProvider(outcome, "GOG");
+                }
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error downloading media for {game.Title}: {ex.Message}");
-                return false;
-            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex) { AddError(outcome, "GOG metadata could not be read: " + ex.Message); }
         }
 
-        private async Task<bool> DownloadSteamMediaAsync(Game game)
+        private async Task DownloadScreenScraperMediaAsync(Game game, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
         {
-            if (string.IsNullOrWhiteSpace(game.LauncherId)) return false;
-            string id = game.LauncherId;
-            string? box = await DownloadFirstAsync(game, "BoxArt", $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/library_600x900_2x.jpg", $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/header.jpg");
-            string? fan = await DownloadFirstAsync(game, "FanArt", $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/library_hero.jpg", $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/header.jpg");
-            bool updated = AssignIfChanged(game.BoxArtPath, box, value => game.BoxArtPath = value) | AssignIfChanged(game.FanArtPath, fan, value => game.FanArtPath = value);
-            if (string.IsNullOrWhiteSpace(game.LogoPath) && !string.IsNullOrWhiteSpace(box)) { game.LogoPath = box; updated = true; }
-            return updated;
-        }
-
-        private async Task<bool> DownloadGogMediaAsync(Game game)
-        {
-            if (!long.TryParse(game.LauncherId, out var productId)) return await DownloadScreenScraperMediaAsync(game);
-            using var response = await Client.GetAsync($"https://api.gog.com/products/{productId}");
-            if (!response.IsSuccessStatusCode) return await DownloadScreenScraperMediaAsync(game);
-            var json = JObject.Parse(await response.Content.ReadAsStringAsync());
-            var images = json["images"];
-            string? boxUrl = FindUrl(images, "boxart", "cover", "vertical", "icon");
-            string? fanUrl = FindUrl(images, "background", "backdrop", "logo");
-            bool updated = false;
-            string? box = await DownloadFirstAsync(game, "BoxArt", boxUrl);
-            string? fan = await DownloadFirstAsync(game, "FanArt", fanUrl);
-            updated |= AssignIfChanged(game.BoxArtPath, box, value => game.BoxArtPath = value);
-            updated |= AssignIfChanged(game.FanArtPath, fan, value => game.FanArtPath = value);
-            if (string.IsNullOrWhiteSpace(game.LogoPath))
-            {
-                string? logo = await DownloadFirstAsync(game, "Logo", FindUrl(images, "logo", "icon"));
-                updated |= AssignIfChanged(game.LogoPath, logo ?? box, value => game.LogoPath = value);
-            }
-            return updated;
-        }
-
-        private async Task<bool> DownloadScreenScraperMediaAsync(Game game)
-        {
-            if (string.IsNullOrWhiteSpace(_settings.ScreenScraperDeveloperId) || string.IsNullOrWhiteSpace(_settings.ScreenScraperDeveloperPassword))
-                return false;
+            string devId = SettingOrEnvironment(_settings.ScreenScraperDeveloperId, "ARCADIA_SCREENSCRAPER_DEVID");
+            string devPassword = SettingOrEnvironment(_settings.ScreenScraperDeveloperPassword, "ARCADIA_SCREENSCRAPER_DEVPASSWORD");
+            if (string.IsNullOrWhiteSpace(devId) || string.IsNullOrWhiteSpace(devPassword)) return;
+            string userName = SettingOrEnvironment(_settings.ScreenScraperUsername, "ARCADIA_SCREENSCRAPER_USER");
+            string userPassword = SettingOrEnvironment(_settings.ScreenScraperPassword, "ARCADIA_SCREENSCRAPER_PASSWORD");
 
             string romName = Path.GetFileNameWithoutExtension(string.IsNullOrWhiteSpace(game.RomPath) ? game.Title : game.RomPath);
-            string query = $"devid={Uri.EscapeDataString(_settings.ScreenScraperDeveloperId)}&devpassword={Uri.EscapeDataString(_settings.ScreenScraperDeveloperPassword)}&softname=Arcadia&output=json&romnom={Uri.EscapeDataString(romName)}";
-            if (!string.IsNullOrWhiteSpace(_settings.ScreenScraperUsername))
-                query += $"&ssid={Uri.EscapeDataString(_settings.ScreenScraperUsername)}&sspassword={Uri.EscapeDataString(_settings.ScreenScraperPassword)}";
+            string query = $"devid={Uri.EscapeDataString(devId)}&devpassword={Uri.EscapeDataString(devPassword)}&softname=Arcadia&output=json&romnom={Uri.EscapeDataString(romName)}";
+            if (!string.IsNullOrWhiteSpace(userName))
+                query += $"&ssid={Uri.EscapeDataString(userName)}&sspassword={Uri.EscapeDataString(userPassword)}";
 
-            using var response = await Client.GetAsync($"https://api.screenscraper.fr/api2/jeuInfos.php?{query}");
-            if (!response.IsSuccessStatusCode) return false;
-            var json = JObject.Parse(await response.Content.ReadAsStringAsync());
-            var media = json["response"]?["jeu"]?["medias"] as JArray;
-            if (media == null) return false;
-
-            bool updated = false;
-            foreach (var item in media.OfType<JObject>())
+            try
             {
-                string type = item["type"]?.ToString() ?? string.Empty;
-                string? url = item["url"]?.ToString();
-                if (string.IsNullOrWhiteSpace(url)) continue;
-                string? path = await DownloadFirstAsync(game, type.Contains("video", StringComparison.OrdinalIgnoreCase) ? "Video" : type.Contains("logo", StringComparison.OrdinalIgnoreCase) ? "Logo" : type.Contains("fanart", StringComparison.OrdinalIgnoreCase) ? "FanArt" : "BoxArt", url);
-                if (string.IsNullOrWhiteSpace(path)) continue;
-                if (type.Contains("logo", StringComparison.OrdinalIgnoreCase)) updated |= AssignIfChanged(game.LogoPath, path, value => game.LogoPath = value);
-                else if (type.Contains("fanart", StringComparison.OrdinalIgnoreCase) || type.Contains("screenshot", StringComparison.OrdinalIgnoreCase)) updated |= AssignIfChanged(game.FanArtPath, path, value => game.FanArtPath = value);
-                else if (type.Contains("video", StringComparison.OrdinalIgnoreCase)) updated |= AssignIfChanged(game.VideoPreviewPath, path, value => game.VideoPreviewPath = value);
-                else updated |= AssignIfChanged(game.BoxArtPath, path, value => game.BoxArtPath = value);
+                using var response = await _client.GetAsync($"https://api.screenscraper.fr/api2/jeuInfos.php?{query}", cancellationToken);
+                if (!response.IsSuccessStatusCode) return;
+                var json = JObject.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                var media = json["response"]?["jeu"]?["medias"] as JArray;
+                if (media == null) return;
+
+                foreach (var item in media.OfType<JObject>())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string type = item["type"]?.ToString() ?? string.Empty;
+                    string? url = item["url"]?.ToString();
+                    if (string.IsNullOrWhiteSpace(url)) continue;
+                    if (url.StartsWith("//", StringComparison.Ordinal)) url = "https:" + url;
+
+                    if (type.Contains("video", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview)) continue;
+                        string? video = await TryDownloadFirstAsync(game, outcome, "Video", cancellationToken, url);
+                        if (Assign(game, outcome, "VideoPreviewPath", video, "video theme")) RecordProvider(outcome, "ScreenScraper");
+                    }
+                    else if (type.Contains("logo", StringComparison.OrdinalIgnoreCase) || type.Contains("wheel", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!Needs(game, "LogoPath", _settings.DownloadLogos)) continue;
+                        string? logo = await TryDownloadFirstAsync(game, outcome, "Logo", cancellationToken, url);
+                        if (Assign(game, outcome, "LogoPath", logo, "logo")) RecordProvider(outcome, "ScreenScraper");
+                    }
+                    else if (type.Contains("fanart", StringComparison.OrdinalIgnoreCase) ||
+                             type.Contains("screenshot", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(type, "ss", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!Needs(game, "FanArtPath", _settings.DownloadFanArt)) continue;
+                        string? fan = await TryDownloadFirstAsync(game, outcome, "FanArt", cancellationToken, url);
+                        if (Assign(game, outcome, "FanArtPath", fan, "fan art")) RecordProvider(outcome, "ScreenScraper");
+                    }
+                    else if (type.StartsWith("box-2d", StringComparison.OrdinalIgnoreCase) ||
+                             type.Contains("boxart", StringComparison.OrdinalIgnoreCase) ||
+                             type.Contains("cover", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!Needs(game, "BoxArtPath", _settings.DownloadBoxArt)) continue;
+                        string? box = await TryDownloadFirstAsync(game, outcome, "BoxArt", cancellationToken, url);
+                        if (Assign(game, outcome, "BoxArtPath", box, "box art")) RecordProvider(outcome, "ScreenScraper");
+                    }
+                }
             }
-            return updated;
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex) { AddError(outcome, "ScreenScraper could not be reached: " + ex.Message); }
         }
 
-        private async Task<string?> DownloadFirstAsync(Game game, string mediaType, params string?[] urls)
+        private async Task DownloadLibretroMediaAsync(Game game, string repository, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
         {
-            foreach (var url in urls.Where(url => !string.IsNullOrWhiteSpace(url)))
+            var names = LibretroArtworkCatalog.BuildNameCandidates(game.Title, game.RomPath);
+            if (names.Count == 0) return;
+            string[] BuildUrls(string folder) => names.Select(name => LibretroArtworkCatalog.BuildUrl(repository, folder, name)).ToArray();
+
+            if (Needs(game, "BoxArtPath", _settings.DownloadBoxArt))
             {
-                string path = await _cacheManager.DownloadAndCacheMediaAsync(game.Id, url!, mediaType);
-                if (!string.IsNullOrWhiteSpace(path)) return path;
+                string? box = await TryDownloadFirstAsync(game, outcome, "BoxArt", cancellationToken, BuildUrls("Named_Boxarts"));
+                if (Assign(game, outcome, "BoxArtPath", box, "box art")) RecordProvider(outcome, "libretro thumbnails");
+            }
+            if (Needs(game, "FanArtPath", _settings.DownloadFanArt))
+            {
+                string? fan = await TryDownloadFirstAsync(game, outcome, "FanArt", cancellationToken, BuildUrls("Named_Snaps"));
+                if (Assign(game, outcome, "FanArtPath", fan, "fan art")) RecordProvider(outcome, "libretro thumbnails");
+            }
+            if (Needs(game, "LogoPath", _settings.DownloadLogos))
+            {
+                string? logo = await TryDownloadFirstAsync(game, outcome, "Logo", cancellationToken, BuildUrls("Named_Logos"));
+                if (Assign(game, outcome, "LogoPath", logo, "logo")) RecordProvider(outcome, "libretro thumbnails");
+            }
+        }
+
+        private async Task<string?> TryDownloadFirstAsync(Game game, MediaDownloadOutcome outcome, string mediaType, CancellationToken cancellationToken, params string?[] urls)
+        {
+            foreach (string? rawUrl in urls)
+            {
+                if (string.IsNullOrWhiteSpace(rawUrl)) continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    string path = await _cacheManager.DownloadAndCacheMediaAsync(game.Id, rawUrl, mediaType, cancellationToken);
+                    if (!string.IsNullOrWhiteSpace(path) && File.Exists(path)) return path;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound) { /* candidate not available */ }
+                catch (Exception ex)
+                {
+                    // Stop after a real transport/provider failure instead of repeating every candidate.
+                    AddError(outcome, $"Could not download {mediaType}: {ex.Message}");
+                    break;
+                }
             }
             return null;
+        }
+
+        private static void AddError(MediaDownloadOutcome outcome, string message)
+        {
+            if (outcome.Errors.Count >= 5 || outcome.Errors.Contains(message)) return;
+            outcome.Errors.Add(message);
+        }
+
+        private string BuildMessage(Game game, MediaDownloadOutcome outcome, bool needBox, bool needFan, bool needLogo, bool needVideo)
+        {
+            if (outcome.Updated)
+                return "Downloaded " + string.Join(", ", outcome.Downloaded) + ".";
+            if (outcome.Errors.Count > 0)
+                return "No new artwork downloaded. " + outcome.Errors[0];
+            bool needsVideoOnly = !needBox && !needFan && !needLogo && needVideo && Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview);
+            if (needsVideoOnly)
+                return "Only the video theme is missing. Video downloads need ScreenScraper credentials in Settings > Media & Artwork, or use SET VIDEO THEME to pick a local video.";
+            bool hasAnySource = (game.LaunchType == LaunchType.Steam && !string.IsNullOrWhiteSpace(game.LauncherId)) ||
+                                game.LaunchType == LaunchType.GOG ||
+                                HasScreenScraperCredentials ||
+                                LibretroArtworkCatalog.GetRepository(game.Platform) != null;
+            return hasAnySource
+                ? "No new artwork found for this title. Try another title name or add ScreenScraper credentials in Settings > Media & Artwork."
+                : "No artwork source is available for this title. Use SET VIDEO THEME for a local video, or add ScreenScraper credentials in Settings > Media & Artwork.";
+        }
+
+        private bool HasScreenScraperCredentials =>
+            !string.IsNullOrWhiteSpace(SettingOrEnvironment(_settings.ScreenScraperDeveloperId, "ARCADIA_SCREENSCRAPER_DEVID")) &&
+            !string.IsNullOrWhiteSpace(SettingOrEnvironment(_settings.ScreenScraperDeveloperPassword, "ARCADIA_SCREENSCRAPER_DEVPASSWORD"));
+
+        private static string SettingOrEnvironment(string? setting, string variable) =>
+            !string.IsNullOrWhiteSpace(setting) ? setting.Trim() : (Environment.GetEnvironmentVariable(variable) ?? string.Empty).Trim();
+
+        private bool Needs(Game game, string column, bool enabled)
+        {
+            if (!enabled) return false;
+            string value = GetValue(game, column);
+            return string.IsNullOrWhiteSpace(value) || !File.Exists(value);
+        }
+
+        private static string GetValue(Game game, string column) => column switch
+        {
+            "BoxArtPath" => game.BoxArtPath,
+            "CartArtPath" => game.CartArtPath,
+            "LogoPath" => game.LogoPath,
+            "FanArtPath" => game.FanArtPath,
+            "VideoPreviewPath" => game.VideoPreviewPath,
+            "ThemePath" => game.ThemePath,
+            _ => string.Empty
+        };
+
+        private bool Assign(Game game, MediaDownloadOutcome outcome, string column, string? path, string label)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            if (!Needs(game, column, true)) return false;
+            switch (column)
+            {
+                case "BoxArtPath": game.BoxArtPath = path; break;
+                case "CartArtPath": game.CartArtPath = path; break;
+                case "LogoPath": game.LogoPath = path; break;
+                case "FanArtPath": game.FanArtPath = path; break;
+                case "VideoPreviewPath": game.VideoPreviewPath = path; break;
+                case "ThemePath": game.ThemePath = path; break;
+                default: return false;
+            }
+            if (!outcome.ChangedColumns.Contains(column)) outcome.ChangedColumns.Add(column);
+            if (!outcome.Downloaded.Contains(label)) outcome.Downloaded.Add(label);
+            return true;
+        }
+
+        private static void RecordProvider(MediaDownloadOutcome outcome, string provider)
+        {
+            if (!outcome.Providers.Contains(provider)) outcome.Providers.Add(provider);
         }
 
         private static string? FindUrl(JToken? token, params string[] preferredNames)
@@ -135,12 +385,6 @@ namespace Arcadia.Media
             else if (token is JArray array)
                 foreach (var child in array) { var result = FindUrl(child, preferredNames); if (result != null) return result; }
             return null;
-        }
-
-        private static bool AssignIfChanged(string target, string? value, Action<string> setter)
-        {
-            if (string.IsNullOrWhiteSpace(value) || string.Equals(target, value, StringComparison.OrdinalIgnoreCase)) return false;
-            setter(value); return true;
         }
 
         private static HttpClient CreateClient()

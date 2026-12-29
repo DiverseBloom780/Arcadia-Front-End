@@ -41,6 +41,7 @@ namespace Arcadia.Core.Models
         // Launch configuration
         public LaunchType LaunchType { get; set; }
         public string EmulatorId { get; set; } = string.Empty;
+        public string EmulatorProfileId { get; set; } = string.Empty;
         public string LauncherId { get; set; } = string.Empty;
         public string CommandLineArgs { get; set; } = string.Empty;
         

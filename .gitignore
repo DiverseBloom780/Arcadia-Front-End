@@ -4,6 +4,7 @@
 ## Get latest from https://github.com/github/gitignore/blob/master/VisualStudio.gitignore
 
 # User-specific files
+/settings.json
 *.rsuser
 *.suo
 *.user
@@ -62,6 +63,8 @@ BenchmarkDotNet.Artifacts/
 project.lock.json
 project.fragment.lock.json
 artifacts/
+**/artifacts/
+**/TestResults/
 
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
@@ -237,6 +240,7 @@ ClientBin/
 *.dbproj.schemaview
 *.jfm
 *.pfx
+*.p12
 *.publishsettings
 orleans.codegen.cs
 

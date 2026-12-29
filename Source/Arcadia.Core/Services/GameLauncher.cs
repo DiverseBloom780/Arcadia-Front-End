@@ -1,20 +1,59 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Xml.Linq;
 using Arcadia.Core.Models;
 
 namespace Arcadia.Core.Services
 {
+    public interface IGameProcessStarter
+    {
+        Process? Start(ProcessStartInfo startInfo);
+    }
+
+    public sealed class SystemGameProcessStarter : IGameProcessStarter
+    {
+        private readonly ArcadiaLogger? _logger;
+        public SystemGameProcessStarter(ArcadiaLogger? logger = null) => _logger = logger;
+        public Process? Start(ProcessStartInfo startInfo)
+        {
+            var process = Process.Start(startInfo);
+            if (process == null) return null;
+            int processId;
+            try { processId = process.Id; } catch (InvalidOperationException) { return process; }
+            _logger?.Write(ArcadiaLogLevel.Info, "game.process_started", $"ProcessId={processId}; FileName={startInfo.FileName}");
+            process.EnableRaisingEvents = true;
+            process.Exited += (_, _) =>
+            {
+                try { _logger?.Write(ArcadiaLogLevel.Info, "game.process_exited", $"ProcessId={processId}; ExitCode={process.ExitCode}; FileName={startInfo.FileName}"); }
+                catch (Exception ex) { _logger?.Write(ArcadiaLogLevel.Warning, "game.process_exit_details_unavailable", $"ProcessId={processId}; FileName={startInfo.FileName}", ex); }
+                process.Dispose();
+            };
+            return process;
+        }
+    }
+
     /// <summary>
     /// Handles launching games, emulators, and PC launchers
     /// </summary>
     public class GameLauncher
     {
         private readonly GameDatabase _gameDatabase;
+        private readonly IGameProcessStarter _processStarter;
+        private readonly ArcadiaLogger? _logger;
+        private readonly bool _allowExternalLaunch;
+        private readonly string? _teknoParrotExecutablePath;
+        public string? LastLaunchError { get; private set; }
 
-        public GameLauncher(GameDatabase gameDatabase)
+        public GameLauncher(GameDatabase gameDatabase, IGameProcessStarter? processStarter = null, ArcadiaLogger? logger = null,
+            bool allowExternalLaunch = true, string? teknoParrotExecutablePath = null)
         {
             _gameDatabase = gameDatabase;
+            _logger = logger;
+            _processStarter = processStarter ?? new SystemGameProcessStarter(logger);
+            _allowExternalLaunch = allowExternalLaunch;
+            _teknoParrotExecutablePath = teknoParrotExecutablePath;
         }
 
         /// <summary>
@@ -37,6 +76,12 @@ namespace Arcadia.Core.Services
         public bool LaunchGame(Game game)
         {
             var launched = false;
+            LastLaunchError = null;
+            if (!_allowExternalLaunch)
+            {
+                LastLaunchError = "External game and emulator launches are disabled in Arcadia test mode.";
+                return false;
+            }
             try
             {
                 launched = game.LaunchType switch
@@ -53,43 +98,64 @@ namespace Arcadia.Core.Services
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error launching game {game.Title}: {ex.Message}");
+                LastLaunchError = ex.Message;
+                _logger?.Write(ArcadiaLogLevel.Error, "game.launch_failed", $"GameId={game.Id}; Title={game.Title}", ex);
                 return false;
             }
             finally
             {
                 if (launched)
-                    UpdatePlayStatistics(game);
+                {
+                    try { _gameDatabase.RecordLaunchRequestAccepted(game.Id, DateTime.Now); }
+                    catch (Exception ex) { _logger?.Write(ArcadiaLogLevel.Warning, "game.launch_stats_update_failed", $"GameId={game.Id}; Title={game.Title}", ex); }
+                }
             }
         }
 
         private bool LaunchEmulator(Game game)
         {
-            if (string.IsNullOrEmpty(game.ExecutablePath) || string.IsNullOrEmpty(game.RomPath))
-            {
-                throw new InvalidOperationException("Emulator executable path or ROM path is not set");
-            }
+            if (string.IsNullOrWhiteSpace(game.RomPath))
+                throw new InvalidOperationException("ROM path is not set");
 
-            if (!File.Exists(game.ExecutablePath))
-            {
-                throw new FileNotFoundException($"Emulator executable not found: {game.ExecutablePath}");
-            }
+            var emulator = string.IsNullOrWhiteSpace(game.EmulatorId) ? null : _gameDatabase.GetEmulator(game.EmulatorId);
+            if (!string.IsNullOrWhiteSpace(game.EmulatorId) && emulator == null)
+                throw new InvalidOperationException("The selected emulator configuration is missing.");
 
+            string executable = !string.IsNullOrWhiteSpace(emulator?.ExecutablePath)
+                ? emulator.ExecutablePath
+                : game.ExecutablePath;
+            if (string.IsNullOrWhiteSpace(executable))
+                throw new InvalidOperationException("Emulator executable path is not set");
+            if (!File.Exists(executable))
+                throw new FileNotFoundException($"Emulator executable not found: {executable}");
             if (!File.Exists(game.RomPath))
-            {
                 throw new FileNotFoundException($"ROM file not found: {game.RomPath}");
+
+            EmulatorProfile? profile = null;
+            if (!string.IsNullOrWhiteSpace(game.EmulatorProfileId))
+            {
+                profile = emulator?.Profiles?.FirstOrDefault(candidate =>
+                    string.Equals(candidate.Id, game.EmulatorProfileId, StringComparison.OrdinalIgnoreCase));
+                if (profile == null)
+                    throw new InvalidOperationException($"The selected emulator profile '{game.EmulatorProfileId}' is missing.");
             }
 
+            string template = !string.IsNullOrWhiteSpace(profile?.CommandLineTemplate)
+                ? profile.CommandLineTemplate
+                : !string.IsNullOrWhiteSpace(emulator?.CommandLineTemplate)
+                    ? emulator.CommandLineTemplate
+                    : game.CommandLineArgs;
             var startInfo = new ProcessStartInfo
             {
-                FileName = game.ExecutablePath,
-                Arguments = $"\"{game.RomPath}\" {game.CommandLineArgs}",
+                FileName = executable,
+                Arguments = EmulatorLaunchArguments.Build(game.RomPath, template),
                 UseShellExecute = true,
-                WorkingDirectory = Path.GetDirectoryName(game.ExecutablePath) ?? string.Empty
+                WorkingDirectory = !string.IsNullOrWhiteSpace(emulator?.WorkingDirectory)
+                    ? emulator.WorkingDirectory
+                    : Path.GetDirectoryName(executable) ?? string.Empty
             };
 
-            Process.Start(startInfo);
-            return true;
+            return StartProcess(startInfo, requireProcess: true);
         }
 
         private bool LaunchSteamGame(Game game)
@@ -106,8 +172,7 @@ namespace Arcadia.Core.Services
                 UseShellExecute = true
             };
 
-            Process.Start(startInfo);
-            return true;
+            return StartProcess(startInfo, requireProcess: false);
         }
 
         private bool LaunchGOGGame(Game game)
@@ -122,8 +187,7 @@ namespace Arcadia.Core.Services
                     UseShellExecute = true
                 };
 
-                Process.Start(startInfo);
-                return true;
+                return StartProcess(startInfo, requireProcess: false);
             }
             else if (!string.IsNullOrEmpty(game.ExecutablePath) && File.Exists(game.ExecutablePath))
             {
@@ -135,8 +199,7 @@ namespace Arcadia.Core.Services
                     WorkingDirectory = Path.GetDirectoryName(game.ExecutablePath) ?? string.Empty
                 };
 
-                Process.Start(startInfo);
-                return true;
+                return StartProcess(startInfo, requireProcess: true);
             }
 
             throw new InvalidOperationException("GOG game ID or executable path is not set");
@@ -156,8 +219,7 @@ namespace Arcadia.Core.Services
                 UseShellExecute = true
             };
 
-            Process.Start(startInfo);
-            return true;
+            return StartProcess(startInfo, requireProcess: false);
         }
 
         private bool LaunchTeknoParrotGame(Game game)
@@ -166,6 +228,10 @@ namespace Arcadia.Core.Services
             {
                 throw new InvalidOperationException("TeknoParrot profile path is not set or does not exist");
             }
+
+            string? profileGamePath = ReadTeknoParrotGamePath(game.TeknoParrotProfilePath);
+            if (!string.IsNullOrWhiteSpace(profileGamePath) && !File.Exists(profileGamePath) && !Directory.Exists(profileGamePath))
+                throw new FileNotFoundException("The TeknoParrot profile game path is missing: " + profileGamePath);
 
             // Find TeknoParrot executable (typically TeknoParrotUi.exe)
             string teknoParrotPath = FindTeknoParrotExecutable();
@@ -182,8 +248,7 @@ namespace Arcadia.Core.Services
                 WorkingDirectory = Path.GetDirectoryName(teknoParrotPath) ?? string.Empty
             };
 
-            Process.Start(startInfo);
-            return true;
+            return StartProcess(startInfo, requireProcess: true);
         }
 
         private bool LaunchStandaloneGame(Game game)
@@ -201,12 +266,35 @@ namespace Arcadia.Core.Services
                 WorkingDirectory = Path.GetDirectoryName(game.ExecutablePath) ?? string.Empty
             };
 
-            Process.Start(startInfo);
+            return StartProcess(startInfo, requireProcess: true);
+        }
+
+        private bool StartProcess(ProcessStartInfo startInfo, bool requireProcess)
+        {
+            var process = _processStarter.Start(startInfo);
+            if (requireProcess && process == null)
+            {
+                LastLaunchError = "The process did not start.";
+                return false;
+            }
             return true;
+        }
+
+        private static string? ReadTeknoParrotGamePath(string profilePath)
+        {
+            try
+            {
+                return XDocument.Load(profilePath).Descendants()
+                    .FirstOrDefault(element => element.Name.LocalName == "GamePath")?.Value.Trim();
+            }
+            catch { return null; }
         }
 
         private string FindTeknoParrotExecutable()
         {
+            if (!string.IsNullOrWhiteSpace(_teknoParrotExecutablePath) && File.Exists(_teknoParrotExecutablePath))
+                return _teknoParrotExecutablePath;
+
             // Common TeknoParrot installation paths
             string[] searchPaths = new[]
             {
@@ -227,11 +315,5 @@ namespace Arcadia.Core.Services
             return string.Empty;
         }
 
-        private void UpdatePlayStatistics(Game game)
-        {
-            game.TimesPlayed++;
-            game.LastPlayed = DateTime.Now;
-            _gameDatabase.UpdateGame(game);
-        }
     }
 }

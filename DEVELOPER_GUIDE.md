@@ -152,3 +152,6 @@ Ensure your code builds without errors or warnings. All unit tests must pass. In
 ---
 
 For questions or assistance, please open an issue on GitHub or contact the development team. Thank you for contributing to Arcadia!
+# Documentation status
+
+This guide predates the current implementation audit. Verify steps against [docs/TESTING.md](docs/TESTING.md) and [AGENTS.md](AGENTS.md); do not assume planned features or settings described here are implemented.

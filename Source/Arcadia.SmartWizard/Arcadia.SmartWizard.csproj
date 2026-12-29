@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <Platforms>AnyCPU;x64</Platforms>
@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Arcadia.Core\Arcadia.Core.csproj" />
     <ProjectReference Include="..\Arcadia.Media\Arcadia.Media.csproj" />
+    <ProjectReference Include="..\Arcadia.Multiplayer\Arcadia.Multiplayer.csproj" />
   </ItemGroup>
 
   <ItemGroup>

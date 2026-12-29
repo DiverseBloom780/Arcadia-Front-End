@@ -11,9 +11,13 @@ namespace Arcadia.Launchers
     {
         private string? _teknoParrotPath;
         private string? _userProfilesPath;
+        private readonly string? _configuredPath;
+        private readonly string? _configuredProfilesPath;
 
-        public TeknoParrotIntegration()
+        public TeknoParrotIntegration(string? installationPath = null, string? profilesPath = null)
         {
+            _configuredPath = installationPath;
+            _configuredProfilesPath = profilesPath;
             DetectTeknoParrot();
         }
 
@@ -21,22 +25,30 @@ namespace Arcadia.Launchers
         {
             try
             {
-                // Typical paths
-                string[] searchPaths = new[]
+                var searchPaths = new List<string>();
+                if (!string.IsNullOrWhiteSpace(_configuredPath)) searchPaths.Add(_configuredPath);
+                searchPaths.AddRange(new[]
                 {
                     @"C:\TeknoParrot",
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "TeknoParrot"),
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "TeknoParrot")
-                };
+                });
 
-                foreach (var path in searchPaths)
+                foreach (var path in searchPaths.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase))
                 {
-                    if (Directory.Exists(path))
+                    _teknoParrotPath = path;
+                    if (!string.IsNullOrWhiteSpace(_configuredProfilesPath) && Directory.Exists(_configuredProfilesPath))
                     {
-                        _teknoParrotPath = path;
-                        _userProfilesPath = Path.Combine(path, "UserProfiles");
-                        break;
+                        _userProfilesPath = _configuredProfilesPath;
                     }
+                    else
+                    {
+                        var userProfiles = Path.Combine(path, "UserProfiles");
+                        var gameProfiles = Path.Combine(path, "GameProfiles");
+                        _userProfilesPath = Directory.Exists(userProfiles) ? userProfiles :
+                            Directory.Exists(gameProfiles) ? gameProfiles : userProfiles;
+                    }
+                    break;
                 }
             }
             catch { }
@@ -62,7 +74,7 @@ namespace Arcadia.Launchers
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error scanning TeknoParrot profiles: {ex.Message}");
+                throw new InvalidOperationException("TeknoParrot profile scan failed.", ex);
             }
 
             return games;
@@ -76,8 +88,9 @@ namespace Arcadia.Launchers
                 var root = doc.Root;
                 if (root == null) return null;
 
-                string? gameName = root.Element("GameName")?.Value;
+                string? gameName = root.Descendants().FirstOrDefault(element => element.Name.LocalName == "GameName")?.Value;
                 if (string.IsNullOrEmpty(gameName)) return null;
+                string? gamePath = root.Descendants().FirstOrDefault(element => element.Name.LocalName == "GamePath")?.Value?.Trim();
 
                 return new Game
                 {
@@ -87,6 +100,7 @@ namespace Arcadia.Launchers
                     LaunchType = LaunchType.TeknoParrot,
                     IsTeknoParrotGame = true,
                     TeknoParrotProfilePath = xmlPath,
+                    RomPath = gamePath ?? string.Empty,
                     TeknoParrotType = DetectGameType(gameName)
                 };
             }

@@ -4,73 +4,148 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d"
-             Background="#111">
-    <Grid Margin="40">
+             Background="Transparent">
+    <Grid Margin="30,22,30,24">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Margin="0,0,0,20">
-            <TextBlock Text="Game Library" Style="{StaticResource HeaderTextStyle}"/>
-            <TextBlock Text="Manage your collection and add standalone titles manually." Style="{StaticResource SubHeaderTextStyle}"/>
-        </StackPanel>
-
-        <!-- Search and Actions Bar -->
-        <Grid Grid.Row="1" Margin="0,0,0,30">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            
-            <Border Background="#1AFFFFFF" CornerRadius="8" Padding="15,10" BorderBrush="{StaticResource GlassBorderBrush}" BorderThickness="1">
-                <Grid>
-                    <TextBlock x:Name="SearchPlaceholder" Text="Search games..." Foreground="#666" IsHitTestVisible="False" Visibility="Visible"/>
-                    <TextBox x:Name="SearchBox" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="16" CaretBrush="White" TextChanged="SearchBox_TextChanged" GotFocus="SearchBox_GotFocus" LostFocus="SearchBox_LostFocus"/>
-                </Grid>
+        <!-- Header -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,16">
+            <Border DockPanel.Dock="Right" Style="{StaticResource PillBadgeStyle}" VerticalAlignment="Top" Margin="16,6,0,0">
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse Width="7" Height="7" Fill="{StaticResource AuroraMintBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                    <TextBlock x:Name="LibraryStatusText" Text="" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12"/>
+                </StackPanel>
             </Border>
+            <StackPanel>
+                <TextBlock Text="COLLECTION" Style="{StaticResource SectionLabelStyle}"/>
+                <TextBlock Text="Library" Style="{StaticResource HeaderTextStyle}" Margin="0,4,0,2"/>
+                <TextBlock Text="Browse your games, filter the list and select a title to see its details."
+                           Style="{StaticResource SubHeaderTextStyle}" TextWrapping="Wrap"/>
+            </StackPanel>
+        </DockPanel>
 
-            <Button Grid.Column="1" Content="+ ADD MANUAL GAME" Style="{StaticResource AccentButtonStyle}" Margin="20,0,0,0" Padding="25,10" Click="AddManualGame_Click"/>
-        </Grid>
+        <!-- Search and actions -->
+        <Border Grid.Row="1" Style="{StaticResource GlassCardStyle}" Padding="12" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-        <Grid Grid.Row="2">
+                <Border Grid.Column="0" Background="#0F1626" CornerRadius="10" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" Padding="12,0" Height="40">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="⌕" FontSize="17" Foreground="{StaticResource PrimaryCyanBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <Grid Grid.Column="1">
+                            <TextBlock x:Name="SearchPlaceholder" Text="Search games..." Foreground="{StaticResource MutedTextBrush}"
+                                       IsHitTestVisible="False" Visibility="Visible" VerticalAlignment="Center"/>
+                            <TextBox x:Name="SearchBox" Background="Transparent" BorderThickness="0" Foreground="White"
+                                     FontSize="14" CaretBrush="White" Padding="0" VerticalAlignment="Center"
+                                     TextChanged="SearchBox_TextChanged" GotFocus="SearchBox_GotFocus" LostFocus="SearchBox_LostFocus"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0">
+                    <Button Content="+ ADD GAME" Style="{StaticResource AccentButtonStyle}" Padding="16,9" Click="AddManualGame_Click"/>
+                    <Button Content="IMPORT ROMS" Style="{StaticResource PremiumButtonStyle}" Padding="14,9" Margin="8,0,0,0" Click="ImportRoms_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Filters -->
+        <Border Grid.Row="2" Style="{StaticResource GlassCardStyle}" Padding="12" Margin="0,0,0,12">
+            <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="FILTER" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center" Margin="4,0,10,0"/>
+                <ComboBox x:Name="PlatformFilterCombo" Width="160" Margin="0,0,8,0" SelectionChanged="FilterCombo_Changed"/>
+                <ComboBox x:Name="GenreFilterCombo" Width="160" Margin="0,0,12,0" SelectionChanged="FilterCombo_Changed"/>
+                <CheckBox x:Name="FavoritesOnlyToggle" Content="Favorites" Foreground="White" VerticalAlignment="Center" Margin="0,0,14,0" Click="Filter_Changed"/>
+                <CheckBox x:Name="RecentlyPlayedToggle" Content="Recently played" Foreground="White" VerticalAlignment="Center" Margin="0,0,14,0" Click="Filter_Changed"/>
+                <Button Content="CLEAR FILTERS" Style="{StaticResource GhostButtonStyle}" Padding="12,7" Click="ClearFilters_Click"/>
+            </WrapPanel>
+        </Border>
+
+        <!-- List and details -->
+        <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="1.55*"/>
                 <ColumnDefinition Width="1*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Game List -->
-            <ListView x:Name="GameListView" 
-                      SelectionChanged="GameListView_SelectionChanged"
-                      Background="Transparent"
-                      BorderThickness="0"
-                      ItemContainerStyle="{StaticResource SidebarButtonStyle}"
-                      ScrollViewer.VerticalScrollBarVisibility="Auto">
-                <ListView.ItemTemplate>
-                    <DataTemplate>
-                        <Border Padding="10">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{Binding Title}" FontSize="18" VerticalAlignment="Center"/>
-                                <TextBlock Text="{Binding Platform}" FontSize="12" Foreground="#666" Margin="15,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+            <Border Grid.Column="0" Style="{StaticResource GlassCardStyle}" Padding="10">
+                <ListView x:Name="GameListView"
+                          SelectionChanged="GameListView_SelectionChanged"
+                          Background="Transparent"
+                          BorderThickness="0"
+                          ItemContainerStyle="{StaticResource SidebarButtonStyle}"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="2,1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" Foreground="White"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <Border Grid.Column="1" Background="#1E2942" CornerRadius="7" Padding="9,3" Margin="12,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Platform}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </Border>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
 
-            <!-- Selected Game Details -->
-            <Border Grid.Column="1" Style="{StaticResource GlassCardStyle}" Margin="30,0,0,0" VerticalAlignment="Top">
-                <StackPanel>
-                    <Border Height="200" Background="#111" CornerRadius="8" Margin="0,0,0,20">
-                        <TextBlock Text="No Preview" Foreground="#444" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                    </Border>
-                    <TextBlock x:Name="SelectedGameTitle" Text="Select a game" Style="{StaticResource HeaderTextStyle}" FontSize="24"/>
-                    <TextBlock x:Name="SelectedGameInfo" Text="" Style="{StaticResource SubHeaderTextStyle}" TextWrapping="Wrap" Margin="0,0,0,20"/>
-                    
-                    <Button Content="EDIT METADATA" Style="{StaticResource PremiumButtonStyle}" HorizontalAlignment="Stretch" Margin="0,0,0,10" Click="EditMetadata_Click"/>
-                    <Button Content="LAUNCH GAME" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"/>
-                </StackPanel>
+            <Border Grid.Column="1" Style="{StaticResource GlassCardStyle}" Margin="14,0,0,0" VerticalAlignment="Stretch">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,0,6,0">
+                        <Border Height="184" Background="#0F1626" CornerRadius="12" Margin="0,0,0,18"
+                                BorderBrush="{StaticResource LineBrush}" BorderThickness="1" ClipToBounds="True">
+                            <Grid>
+                                <Image x:Name="DetailArtworkImage" Stretch="UniformToFill" Visibility="Collapsed"/>
+                                <MediaElement x:Name="DetailVideoTheme" Stretch="UniformToFill" Visibility="Collapsed"
+                                              LoadedBehavior="Manual" UnloadedBehavior="Stop" IsHitTestVisible="False"
+                                              MediaEnded="DetailVideoTheme_MediaEnded" MediaFailed="DetailVideoTheme_MediaFailed"/>
+                                <Border x:Name="VideoThemeBadge" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                        Margin="10" Padding="8,4" CornerRadius="7" Background="#CC0F1626"
+                                        BorderBrush="#558C7BFF" BorderThickness="1">
+                                    <TextBlock Text="VIDEO THEME" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AuroraMintBrush}"/>
+                                </Border>
+                                <StackPanel x:Name="DetailPlaceholderPanel" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DetailPlaceholderGlyph" Text="▦" FontSize="34" Foreground="#3D4D70" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="DetailPlaceholderText" Text="Select a game to view details" Foreground="{StaticResource MutedTextBrush}"
+                                               VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                                               MaxWidth="240" Margin="0,8,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <TextBlock x:Name="SelectedGameTitle" Text="Select a game" Style="{StaticResource HeaderTextStyle}" FontSize="24" Margin="0,0,0,6" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="SelectedGameInfo" Text="" Style="{StaticResource SubHeaderTextStyle}" TextWrapping="Wrap" LineHeight="22" Margin="0,0,0,14"/>
+
+                        <Button x:Name="DownloadArtworkButton" Content="DOWNLOAD ARTWORK" Style="{StaticResource PremiumButtonStyle}" HorizontalAlignment="Stretch" Margin="0,0,0,8" Click="DownloadArtwork_Click"/>
+                        <WrapPanel Margin="0,0,0,2">
+                            <Button x:Name="PlayVideoThemeButton" Content="▶  PLAY VIDEO THEME" Style="{StaticResource PremiumButtonStyle}" Padding="12,8" Margin="0,0,8,8" Click="PlayVideoTheme_Click"/>
+                            <Button x:Name="SetVideoThemeButton" Content="SET VIDEO THEME" Style="{StaticResource PremiumButtonStyle}" Padding="12,8" Margin="0,0,8,8" Click="SetVideoTheme_Click"/>
+                            <Button x:Name="ClearVideoThemeButton" Content="CLEAR VIDEO THEME" Style="{StaticResource GhostButtonStyle}" Padding="12,8" Margin="0,0,0,8" Click="ClearVideoTheme_Click"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="MediaStatusText" Text="" Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                        <Button x:Name="FavoriteButton" Content="TOGGLE FAVORITE" Style="{StaticResource PremiumButtonStyle}" HorizontalAlignment="Stretch" Margin="0,0,0,8" Click="ToggleFavorite_Click"/>
+                        <Button x:Name="EditMetadataButton" Content="EDIT METADATA" Style="{StaticResource PremiumButtonStyle}" HorizontalAlignment="Stretch" Margin="0,0,0,8" Click="EditMetadata_Click"/>
+                        <Button x:Name="LaunchGameButton" Content="▶  LAUNCH GAME" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Padding="16,12" Click="LaunchGame_Click"/>
+                    </StackPanel>
+                </ScrollViewer>
             </Border>
         </Grid>
     </Grid>

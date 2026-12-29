@@ -1,0 +1,117 @@
+<UserControl x:Class="Arcadia.UI.Tabs.WheelManagerTab"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent">
+    <Grid Margin="30,22,30,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="2,0,0,14">
+            <TextBlock Text="WHEEL" Style="{StaticResource SectionLabelStyle}"/>
+            <TextBlock Text="Wheel Manager" Style="{StaticResource HeaderTextStyle}" Margin="0,4,0,0"/>
+            <TextBlock Text="Choose which systems appear in your Game Wheel and set their order. Every change is saved right away to wheel-config.json."
+                       Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        </StackPanel>
+
+        <!-- Toolbar -->
+        <Border Grid.Row="1" Style="{StaticResource GlassCardStyle}" Padding="16,12" Margin="0,0,0,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="ENABLE ALL" Style="{StaticResource AccentButtonStyle}" Click="EnableAll_Click"/>
+                    <Button Content="DISABLE ALL" Style="{StaticResource PremiumButtonStyle}" Margin="10,0,0,0" Click="DisableAll_Click"/>
+                    <Button Content="REFRESH" Style="{StaticResource PremiumButtonStyle}" Margin="10,0,0,0" Click="Refresh_Click"/>
+                </StackPanel>
+                <TextBlock x:Name="StatusText" Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center"
+                           Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap"/>
+            </Grid>
+        </Border>
+
+        <!-- System rows -->
+        <Border Grid.Row="2" Style="{StaticResource GlassCardStyle}" Padding="16,12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <Grid Margin="14,0,14,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="34"/>
+                        <ColumnDefinition Width="52"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="84"/>
+                        <ColumnDefinition Width="70"/>
+                        <ColumnDefinition Width="130"/>
+                        <ColumnDefinition Width="120"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="#" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Text="SYSTEM" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="3" Text="TYPE" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="4" Text="TITLES" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="5" Text="SHOW IN WHEEL" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="6" Text="ORDER" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+                </Grid>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
+                    <StackPanel>
+                        <ItemsControl x:Name="SystemsList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#0FFFFFFF" CornerRadius="10" Padding="14,10" Margin="0,0,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="34"/>
+                                                <ColumnDefinition Width="52"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="84"/>
+                                                <ColumnDefinition Width="70"/>
+                                                <ColumnDefinition Width="130"/>
+                                                <ColumnDefinition Width="120"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Rank}" FontSize="13" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center"/>
+                                            <Border Grid.Column="1" Width="42" Height="34" CornerRadius="9" Background="{Binding TileBrush}"
+                                                    HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Glyph}" FontSize="12" FontWeight="Bold" Foreground="White"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <TextBlock Text="{Binding SystemName}" FontSize="15" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding TileSubtitle}" FontSize="11" Foreground="{StaticResource MutedTextBrush}"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="3" Text="System" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="4" Text="{Binding TitleCountText}" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                            <CheckBox Grid.Column="5" Content="Show" IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      VerticalAlignment="Center"/>
+                                            <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Content="▲" Style="{StaticResource PremiumButtonStyle}" Padding="10,5" Margin="0,0,6,0"
+                                                        IsEnabled="{Binding CanMoveUp}" Click="MoveUp_Click" ToolTip="Move up"/>
+                                                <Button Content="▼" Style="{StaticResource PremiumButtonStyle}" Padding="10,5"
+                                                        IsEnabled="{Binding CanMoveDown}" Click="MoveDown_Click" ToolTip="Move down"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock x:Name="EmptyText" Text="No systems are available yet. Add games to your library or refresh this page."
+                                   Foreground="{StaticResource MutedTextBrush}" FontSize="13" Margin="6,12,0,12" TextWrapping="Wrap"
+                                   Visibility="Collapsed"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <TextBlock Grid.Row="3" Margin="4,12,0,0" Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap"
+                   Text="Systems that are off stay in your library and are hidden from the Game Wheel until you turn them back on. This order also sets the order of the Systems tiles."/>
+    </Grid>
+</UserControl>

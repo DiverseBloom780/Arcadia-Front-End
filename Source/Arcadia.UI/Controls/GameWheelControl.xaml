@@ -1,18 +1,20 @@
 <UserControl x:Class="Arcadia.UI.Controls.GameWheelControl"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-             mc:Ignorable="d" 
+             mc:Ignorable="d"
              d:DesignHeight="800" d:DesignWidth="400"
              Background="Transparent">
-    <Grid>
-        <!-- Canvas to hold all game wheel items -->
-        <Canvas x:Name="WheelCanvas"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch">
-            
-            <!-- Items are generated programmatically in the code-behind -->
-        </Canvas>
+    <Grid x:Name="RenderSurface">
+        <Canvas x:Name="WheelCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+        <Popup x:Name="RendererStatusPopup" PlacementTarget="{Binding ElementName=RenderSurface}"
+               Placement="Relative" HorizontalOffset="12" VerticalOffset="12"
+               StaysOpen="True" AllowsTransparency="True" IsHitTestVisible="False">
+            <Border Background="#D9121A2B" BorderBrush="#558C7BFF" BorderThickness="1" Padding="8,4" CornerRadius="8">
+                <TextBlock x:Name="RendererStatusText" Foreground="#D9F4F7FF" FontSize="11"
+                           Visibility="Collapsed" IsHitTestVisible="False"/>
+            </Border>
+        </Popup>
     </Grid>
 </UserControl>

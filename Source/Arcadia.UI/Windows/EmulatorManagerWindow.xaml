@@ -1,0 +1,72 @@
+<Window x:Class="Arcadia.UI.Windows.EmulatorManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Manage Emulators" Width="1060" Height="720" MinWidth="920" MinHeight="600"
+        WindowStartupLocation="CenterOwner" Background="#0B1020" Foreground="#F4F7FF">
+    <Grid Margin="22">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="280"/>
+            <ColumnDefinition Width="20"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Column="0" Style="{StaticResource GlassCardStyle}" Padding="14">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="4,2,0,12">
+                    <TextBlock Text="EMULATORS" Style="{StaticResource SectionLabelStyle}"/>
+                    <TextBlock Text="Saved configurations" Foreground="{StaticResource TextSecondaryBrush}" FontSize="13" Margin="0,4,0,0"/>
+                </StackPanel>
+                <ListBox x:Name="EmulatorList" SelectionChanged="EmulatorList_SelectionChanged" Background="Transparent" BorderThickness="0">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="2,2">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="White"/>
+                                <TextBlock Text="{Binding ExecutablePath}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+
+        <Border Grid.Column="2" Style="{StaticResource GlassCardStyle}" Padding="20">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <TextBlock Text="EMULATOR CONFIGURATION" Style="{StaticResource SectionLabelStyle}"/>
+                    <TextBlock Text="Name" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,16,0,5"/>
+                    <TextBox x:Name="NameBox"/>
+                    <TextBlock Text="Executable" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,12,0,5"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="ExecutableBox"/>
+                        <Button Grid.Column="1" Content="BROWSE" Style="{StaticResource PremiumButtonStyle}" Padding="12,7" Margin="8,0,0,0" Click="BrowseExecutable_Click"/>
+                    </Grid>
+                    <TextBlock Text="Supported platforms (comma separated)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,12,0,5"/>
+                    <TextBox x:Name="PlatformsBox"/>
+                    <TextBlock Text="ROM extensions (comma separated, e.g. .iso, .chd)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,12,0,5"/>
+                    <TextBox x:Name="ExtensionsBox"/>
+                    <TextBlock Text="Command line template (use {rom} where the ROM path belongs)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,12,0,5"/>
+                    <TextBox x:Name="TemplateBox"/>
+                    <TextBlock Text="Working directory (optional; defaults to executable folder)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,12,0,5"/>
+                    <TextBox x:Name="WorkingDirectoryBox"/>
+                    <TextBlock x:Name="ValidationText" Foreground="{StaticResource AuroraAmberBrush}" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <Button Content="NEW" Style="{StaticResource PremiumButtonStyle}" Margin="0,0,8,0" Click="NewEmulator_Click"/>
+                        <Button Content="SAVE" Style="{StaticResource AccentButtonStyle}" Margin="0,0,8,0" Click="SaveEmulator_Click"/>
+                        <Button Content="REMOVE" Style="{StaticResource DangerButtonStyle}" Click="RemoveEmulator_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <StackPanel Grid.Row="1" Grid.ColumnSpan="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <TextBlock x:Name="FooterStatus" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,18,0"/>
+            <Button Content="DETECT INSTALLED" Style="{StaticResource PremiumButtonStyle}" Click="DetectEmulators_Click"/>
+            <Button Content="DONE" Style="{StaticResource AccentButtonStyle}" Margin="10,0,0,0" IsDefault="True" Click="Done_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

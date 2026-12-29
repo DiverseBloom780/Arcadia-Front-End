@@ -27,9 +27,9 @@
     "BiosPath": "%AppData%\\Arcadia\\BIOS"
   },
   "TeknoParrot": {
-    "TeknoParrotPath": "C:\\TeknoParrot",
-    "RomsFolderPath": "C:\\TeknoParrot\\ROMs",
-    "GameProfilesPath": "C:\\TeknoParrot\\GameProfiles",
+    "TeknoParrotPath": "",
+    "RomsFolderPath": "",
+    "GameProfilesPath": "",
     "AutoGenerateProfiles": true,
     "AutoDetectDevices": true,
     "EnableForceFeeback": true

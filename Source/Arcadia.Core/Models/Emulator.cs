@@ -37,6 +37,7 @@ namespace Arcadia.Core.Models
         public string Name { get; set; } = string.Empty;
         public Dictionary<string, string> Settings { get; set; } = new Dictionary<string, string>();
         public string ConfigFilePath { get; set; } = string.Empty;
+        public string CommandLineTemplate { get; set; } = string.Empty;
     }
 
     public class BiosRequirement

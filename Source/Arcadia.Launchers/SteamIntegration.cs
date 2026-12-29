@@ -72,7 +72,7 @@ namespace Arcadia.Launchers
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error scanning Steam games: {ex.Message}");
+                throw new InvalidOperationException("Steam library scan failed.", ex);
             }
 
             return games;
@@ -101,7 +101,7 @@ namespace Arcadia.Launchers
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { throw new InvalidDataException($"Could not parse Steam library folders at '{vdfPath}'.", ex); }
             return folders;
         }
 

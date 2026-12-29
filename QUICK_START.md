@@ -36,7 +36,7 @@ Arcadia automatically downloads missing media assets for your games, including b
 
 ## Smart Wizard
 
-The Smart Wizard is your AI-powered assistant for setup, configuration, and troubleshooting. Press **F3** to open the Smart Wizard terminal. You can ask questions like "How do I add a new emulator?", "Fix my TeknoParrot configuration", or "Download missing artwork for all games". The Smart Wizard runs locally and does not require an internet connection for basic assistance.
+The Smart Wizard is a local diagnostics and repair assistant. Press **F3** to open it. The assistant recognizes deterministic phrases such as "cover art", "missing game files", "emulators", "TeknoParrot", "duplicates", "controllers", "LAN Play", "repair history" and "why won't <game> launch". It runs locally, makes no AI or network request, and requires confirmation before a repair.
 
 ## Updates
 
@@ -52,7 +52,7 @@ To quickly search for a game, press **F2** and start typing the game name. Use t
 
 ## Troubleshooting
 
-If games are not detected, ensure that Steam, GOG, or Epic Games is properly installed and that games are fully downloaded. Press **F5** to manually refresh the game library. If an emulator fails to launch, verify the emulator executable path in Settings and check that the ROM file exists and is in a supported format. For TeknoParrot issues, use the Smart Wizard to validate and repair GameProfiles. If media is not downloading, check your internet connection and ensure that media scraping is enabled in Settings.
+If games are not detected, ensure that Steam, GOG, or Epic Games is properly installed and that games are fully downloaded. Press **F5** to manually refresh the game library. If an emulator fails to launch, verify the emulator executable path in Settings and check that the ROM file exists and is in a supported format. For TeknoParrot issues, use the Smart Wizard to validate profile XML and GamePath values; automatic profile repair is not implemented. If media is not downloading, check your internet connection and ensure that media scraping is enabled in Settings.
 
 ## Getting Help
 
@@ -61,3 +61,6 @@ For additional help and support, consult the full README and Developer Guide in 
 ---
 
 Enjoy your gaming experience with **Arcadia**!
+# Documentation status
+
+This quick start is historical. Current build/test commands and owner-assisted runtime checks are maintained in [docs/TESTING.md](docs/TESTING.md).

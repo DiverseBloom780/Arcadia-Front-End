@@ -1,0 +1,217 @@
+<UserControl x:Class="Arcadia.UI.Tabs.SystemsTab"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent">
+    <UserControl.Resources>
+        <Style x:Key="SystemTileItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Margin" Value="0,0,14,14"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="TileFrame" CornerRadius="16" BorderThickness="2" BorderBrush="Transparent" Padding="2"
+                                Background="Transparent">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TileFrame" Property="BorderBrush" Value="#668C7BFF"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="TileFrame" Property="BorderBrush" Value="{StaticResource PrimaryCyanBrush}"/>
+                                <Setter TargetName="TileFrame" Property="Background" Value="#228C7BFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="30,22,30,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="2,0,0,14">
+            <TextBlock Text="SYSTEMS" Style="{StaticResource SectionLabelStyle}"/>
+            <TextBlock Text="Systems" Style="{StaticResource HeaderTextStyle}" Margin="0,4,0,0"/>
+            <TextBlock Text="Pick a system tile to see emulator options, download a Windows x64 build from GitHub or GitLab, and check each system folder for new titles. Downloads and checks start only when you click."
+                       Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        </StackPanel>
+
+        <!-- Action bar -->
+        <Border Grid.Row="1" Style="{StaticResource GlassCardStyle}" Padding="16,12" Margin="0,0,0,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="CheckTitlesButton" Content="CHECK ALL SYSTEMS FOR NEW TITLES"
+                            Style="{StaticResource AccentButtonStyle}" Click="CheckTitles_Click"/>
+                    <Button x:Name="RefreshButton" Content="REFRESH" Style="{StaticResource PremiumButtonStyle}"
+                            Margin="10,0,0,0" Click="Refresh_Click"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                    <ProgressBar x:Name="OperationProgress" Height="6" Minimum="0" Maximum="100" Visibility="Collapsed"/>
+                    <TextBlock x:Name="StatusText" Text="Choose a system tile, set a title folder or download an emulator."
+                               Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,10,0">
+            <StackPanel>
+                <ListBox x:Name="SystemsList"
+                         SelectionChanged="SystemsList_SelectionChanged"
+                         ItemContainerStyle="{StaticResource SystemTileItemStyle}"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Width="232" Height="196" CornerRadius="14" Background="#CC121A2B"
+                                    BorderBrush="{StaticResource GlassBorderBrush}" BorderThickness="1" ClipToBounds="True">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="96"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Original code-drawn system banner -->
+                                    <Grid Grid.Row="0" ClipToBounds="True" Background="#0B1020">
+                                        <Image Source="{Binding TileImage}" Stretch="UniformToFill" IsHitTestVisible="False"/>
+                                        <Border VerticalAlignment="Bottom" Height="26" IsHitTestVisible="False">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                    <GradientStop Color="#00000000" Offset="0"/>
+                                                    <GradientStop Color="#99000000" Offset="1"/>
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                        </Border>
+                                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,8,0"
+                                                Background="#F2FFB86B" CornerRadius="8" Padding="7,3"
+                                                Visibility="{Binding CheckBadgeVisibility}">
+                                            <TextBlock Text="{Binding CheckBadgeText}" FontSize="10" FontWeight="Bold" Foreground="#1A1205"/>
+                                        </Border>
+                                    </Grid>
+
+                                    <StackPanel Grid.Row="1" Margin="14,10,14,10">
+                                        <TextBlock Text="{Binding SystemName}" FontSize="17" FontWeight="Bold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding TileSubtitle}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"
+                                                   Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding TileEmulatorText}" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource AuroraMintBrush}" Margin="0,8,0,0"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <TextBlock x:Name="NoSelectionHint" Text="Select a system tile to see emulator options and title-folder controls."
+                           Foreground="{StaticResource MutedTextBrush}" FontSize="13" Margin="2,4,0,12" TextWrapping="Wrap"/>
+
+                <!-- Selected system detail -->
+                <Border x:Name="SystemDetailPanel" Style="{StaticResource GlassCardStyle}" Padding="18,16" Margin="0,4,0,0"
+                        Visibility="Collapsed">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="{Binding SystemName}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding GameSummary}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                <TextBlock Text="{Binding SampleTitles}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12"
+                                           TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{Binding SampleTitlesVisibility}"/>
+                            </StackPanel>
+                            <Border Grid.Column="1" Style="{StaticResource PillBadgeStyle}" VerticalAlignment="Top"
+                                    Background="#1F3DE0B4" BorderBrush="#553DE0B4" Visibility="{Binding CheckBadgeVisibility}">
+                                <TextBlock Text="{Binding CheckBadgeText}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AuroraMintBrush}"/>
+                            </Border>
+                        </Grid>
+
+                        <Border Background="#141F2B45" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="RECOMMENDED FOR YOUR LIBRARY" FontSize="10" FontWeight="Bold" Foreground="{StaticResource PrimaryCyanBrush}"/>
+                                <TextBlock Text="{Binding RecommendationText}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"
+                                           Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding RecommendationReason}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <ItemsControl ItemsSource="{Binding Options}" Margin="0,6,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#0FFFFFFF" CornerRadius="10" Padding="12,10" Margin="0,6,0,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,12,0">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding EmulatorName}" FontSize="14" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                    <Border Style="{StaticResource PillBadgeStyle}" Margin="8,0,0,0" Background="#1F8C7BFF" BorderBrush="#558C7BFF"
+                                                            Visibility="{Binding RecommendedBadgeVisibility}">
+                                                        <TextBlock Text="TOP PICK" FontSize="9" FontWeight="Bold" Foreground="{StaticResource PrimaryCyanBrush}"/>
+                                                    </Border>
+                                                    <Border Style="{StaticResource PillBadgeStyle}" Margin="6,0,0,0" Background="#1FFFB86B" BorderBrush="#55FFB86B"
+                                                            Visibility="{Binding InstalledBadgeVisibility}">
+                                                        <TextBlock Text="INSTALLED" FontSize="9" FontWeight="Bold" Foreground="#FFB86B"/>
+                                                    </Border>
+                                                    <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{StaticResource MutedTextBrush}"
+                                                               VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                                <TextBlock Text="{Binding Details}" FontSize="11" Foreground="{StaticResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="{Binding DownloadButtonText}" Tag="{Binding}"
+                                                    Style="{StaticResource PremiumButtonStyle}" VerticalAlignment="Center"
+                                                    IsEnabled="{Binding CanDownload}" Click="DownloadEmulator_Click"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="TITLE FOLDER" FontSize="10" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <TextBox Grid.Column="1" Text="{Binding FolderPath, Mode=OneWay}" IsReadOnly="True" Padding="8,6" FontSize="12"/>
+                            <Button Grid.Column="2" Content="BROWSE" Style="{StaticResource PremiumButtonStyle}" Margin="8,0,0,0" Padding="12,6"
+                                    Tag="{Binding}" Click="BrowseFolder_Click"/>
+                            <Button Grid.Column="3" Content="CLEAR" Style="{StaticResource PremiumButtonStyle}" Margin="6,0,0,0" Padding="12,6"
+                                    Tag="{Binding}" IsEnabled="{Binding HasFolder}" Click="ClearFolder_Click"/>
+                        </Grid>
+                        <TextBlock Text="{Binding CheckResultText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap" Margin="0,8,0,0" Visibility="{Binding CheckResultVisibility}"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

@@ -18,6 +18,16 @@ namespace Arcadia.Core
             public int ZIndex;
         }
 
+        /// <summary>Optional theme controls. Offset values are fractions of the viewport.</summary>
+        public sealed class LayoutOptions
+        {
+            public double Spacing { get; set; } = 1.0;
+            public double Scale { get; set; } = 1.0;
+            public double OffsetX { get; set; }
+            public double OffsetY { get; set; }
+            public double Opacity { get; set; } = 1.0;
+        }
+
         /// <summary>
         /// Calculates the layout for a single item in the wheel.
         /// </summary>
@@ -34,7 +44,16 @@ namespace Arcadia.Core
             int totalItems, 
             WheelMode mode, 
             double viewportWidth, 
-            double viewportHeight)
+            double viewportHeight) => CalculateItemLayout(index, selectedIndex, totalItems, mode, viewportWidth, viewportHeight, null);
+
+        public static ItemLayout CalculateItemLayout(
+            int index,
+            double selectedIndex,
+            int totalItems,
+            WheelMode mode,
+            double viewportWidth,
+            double viewportHeight,
+            LayoutOptions? options)
         {
             // Calculate distance from center (0 = center, -1 = one above, 1 = one below)
             double distance = index - selectedIndex;
@@ -96,6 +115,19 @@ namespace Arcadia.Core
                     layout.Scale = Math.Max(0.3, 1.0 - (absDist * 0.12));
                     layout.Opacity = Math.Max(0.0, 1.0 - (absDist * 0.18));
                     break;
+            }
+
+            if (options != null)
+            {
+                double spacing = double.IsFinite(options.Spacing) ? Math.Clamp(options.Spacing, 0.25, 3.0) : 1.0;
+                double scale = double.IsFinite(options.Scale) ? Math.Clamp(options.Scale, 0.25, 3.0) : 1.0;
+                double opacity = double.IsFinite(options.Opacity) ? Math.Clamp(options.Opacity, 0.0, 1.0) : 1.0;
+                double offsetX = double.IsFinite(options.OffsetX) ? Math.Clamp(options.OffsetX, -1.0, 1.0) : 0.0;
+                double offsetY = double.IsFinite(options.OffsetY) ? Math.Clamp(options.OffsetY, -1.0, 1.0) : 0.0;
+                layout.X = layout.X * spacing + offsetX * viewportWidth;
+                layout.Y = layout.Y * spacing + offsetY * viewportHeight;
+                layout.Scale *= scale;
+                layout.Opacity *= opacity;
             }
 
             return layout;

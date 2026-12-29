@@ -84,7 +84,7 @@ namespace Arcadia.Launchers
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error scanning Epic Games manifests: {ex.Message}");
+                throw new InvalidOperationException("Epic Games library scan failed.", ex);
             }
 
             return games;

@@ -1,5 +1,10 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text;
 using Newtonsoft.Json;
+using Arcadia.Core.Input;
 using Arcadia.Core.Models;
 
 namespace Arcadia.Core.Services
@@ -8,6 +13,9 @@ namespace Arcadia.Core.Services
     {
         private readonly string _settingsFilePath;
         public AppSettings Settings { get; private set; } = new AppSettings();
+        public string SettingsFilePath => _settingsFilePath;
+        public string? LastLoadError { get; private set; }
+        public string? RecoveryCopyPath { get; private set; }
 
         public SettingsManager(string settingsFilePath)
         {
@@ -17,18 +25,133 @@ namespace Arcadia.Core.Services
 
         private AppSettings LoadSettings()
         {
-            if (File.Exists(_settingsFilePath))
+            if (!File.Exists(_settingsFilePath)) return Normalize(new AppSettings());
+
+            try
             {
                 string json = File.ReadAllText(_settingsFilePath);
-                return JsonConvert.DeserializeObject<AppSettings>(json) ?? new AppSettings();
+                var loaded = JsonConvert.DeserializeObject<AppSettings>(json);
+                if (loaded == null) throw new JsonSerializationException("The settings file contains an empty JSON value.");
+                return Normalize(loaded);
             }
-            return new AppSettings();
+            catch (Exception ex)
+            {
+                LastLoadError = ex.Message;
+                try
+                {
+                    RecoveryCopyPath = _settingsFilePath + ".invalid." + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + ".bak";
+                    File.Copy(_settingsFilePath, RecoveryCopyPath, overwrite: false);
+                }
+                catch (Exception backupError)
+                {
+                    LastLoadError += $" Recovery copy failed: {backupError.Message}";
+                    RecoveryCopyPath = null;
+                }
+                try
+                {
+                    var backup = Directory.GetFiles(Path.GetDirectoryName(Path.GetFullPath(_settingsFilePath))!,
+                            Path.GetFileName(_settingsFilePath) + ".bak.*")
+                        .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+                    if (backup != null)
+                    {
+                        var recovered = JsonConvert.DeserializeObject<AppSettings>(File.ReadAllText(backup));
+                        if (recovered != null)
+                        {
+                            LastLoadError += $" Settings were loaded from backup: {backup}";
+                            return Normalize(recovered);
+                        }
+                    }
+                }
+                catch (Exception recoveryError)
+                {
+                    LastLoadError += $" Backup recovery failed: {recoveryError.Message}";
+                }
+                return Normalize(new AppSettings());
+            }
         }
 
         public void SaveSettings()
         {
-            string json = JsonConvert.SerializeObject(Settings, Newtonsoft.Json.Formatting.Indented);
-            File.WriteAllText(_settingsFilePath, json);
+            Settings = Normalize(Settings ?? new AppSettings());
+            string directory = Path.GetDirectoryName(Path.GetFullPath(_settingsFilePath))!;
+            Directory.CreateDirectory(directory);
+            string temporaryPath = _settingsFilePath + ".tmp." + Guid.NewGuid().ToString("N");
+            try
+            {
+                string json = JsonConvert.SerializeObject(Settings, Formatting.Indented);
+                using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                {
+                    writer.Write(json);
+                    writer.Flush();
+                    stream.Flush(flushToDisk: true);
+                }
+
+                if (File.Exists(_settingsFilePath))
+                {
+                    string backupPath = _settingsFilePath + ".bak." + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff");
+                    File.Copy(_settingsFilePath, backupPath, overwrite: false);
+                }
+                else
+                {
+                    string initialBackup = _settingsFilePath + ".bak." + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff");
+                    File.Copy(temporaryPath, initialBackup, overwrite: false);
+                }
+                File.Move(temporaryPath, _settingsFilePath, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            }
+        }
+
+        private static AppSettings Normalize(AppSettings settings)
+        {
+            settings.General ??= new GeneralSettings();
+            settings.UI ??= new UISettings();
+            settings.GameLibrary ??= new GameLibrarySettings();
+            settings.Emulators ??= new EmulatorsSettings();
+            settings.TeknoParrot ??= new TeknoParrotSettings();
+            settings.Media ??= new MediaSettings();
+            settings.UpdateSettings ??= new UpdateSettings();
+            settings.SmartWizard ??= new SmartWizardSettings();
+            settings.Input ??= new InputSettings();
+            settings.Advanced ??= new AdvancedSettings();
+
+            if (string.IsNullOrWhiteSpace(settings.General.ApplicationName)) settings.General.ApplicationName = "Arcadia";
+            if (string.IsNullOrWhiteSpace(settings.General.Version)) settings.General.Version = "1.0.0";
+            string[] wheelModes = { "Vertical", "Horizontal", "Curved", "Angled" };
+            if (!wheelModes.Contains(settings.UI.WheelOrientation, StringComparer.OrdinalIgnoreCase)) settings.UI.WheelOrientation = "Vertical";
+            else settings.UI.WheelOrientation = wheelModes.First(mode => string.Equals(mode, settings.UI.WheelOrientation, StringComparison.OrdinalIgnoreCase));
+            if (!double.IsFinite(settings.UI.AnimationSpeed)) settings.UI.AnimationSpeed = 1.0;
+            settings.UI.AnimationSpeed = Math.Clamp(settings.UI.AnimationSpeed, 0.1, 3.0);
+            string[] renderingQualities = { "Low", "Balanced", "High" };
+            if (!renderingQualities.Contains(settings.UI.RenderingQuality, StringComparer.OrdinalIgnoreCase)) settings.UI.RenderingQuality = "Balanced";
+            else settings.UI.RenderingQuality = renderingQualities.First(quality => string.Equals(quality, settings.UI.RenderingQuality, StringComparison.OrdinalIgnoreCase));
+            settings.UI.TextureCacheBudgetMb = Math.Clamp(settings.UI.TextureCacheBudgetMb, 64, 2048);
+            settings.UI.TargetFrameRate = Math.Clamp(settings.UI.TargetFrameRate, 30, 144);
+            if (string.IsNullOrWhiteSpace(settings.UI.Theme)) settings.UI.Theme = "Dark";
+            settings.UI.ThemePath = (settings.UI.ThemePath ?? string.Empty).Trim();
+            settings.UI.VideoPreviewDelayMs = Math.Clamp(settings.UI.VideoPreviewDelayMs, 0, 10000);
+            settings.UI.VideoPreviewVolume = VideoPreviewPolicy.ClampVolume(settings.UI.VideoPreviewVolume);
+            settings.UI.AttractIdleSeconds = Math.Clamp(settings.UI.AttractIdleSeconds, 10, 3600);
+            settings.UI.AttractIntervalSeconds = Math.Clamp(settings.UI.AttractIntervalSeconds, 2, 120);
+            if (string.IsNullOrWhiteSpace(settings.GameLibrary.DatabasePath)) settings.GameLibrary.DatabasePath = "%AppData%\\Arcadia\\games.db";
+            if (string.IsNullOrWhiteSpace(settings.GameLibrary.MediaCachePath)) settings.GameLibrary.MediaCachePath = "%AppData%\\Arcadia\\Media";
+            if (string.IsNullOrWhiteSpace(settings.UpdateSettings.GitHubOwner)) settings.UpdateSettings.GitHubOwner = "yourusername";
+            if (string.IsNullOrWhiteSpace(settings.UpdateSettings.GitHubRepository)) settings.UpdateSettings.GitHubRepository = "Arcadia";
+            if (settings.Media.MaxImageWidth < 64 || settings.Media.MaxImageWidth > 16384) settings.Media.MaxImageWidth = 1920;
+            if (settings.Media.MaxImageHeight < 64 || settings.Media.MaxImageHeight > 16384) settings.Media.MaxImageHeight = 1080;
+            settings.Input.GamepadIndex = Math.Clamp(settings.Input.GamepadIndex, 0, 3);
+            settings.Input.DeadZone = double.IsFinite(settings.Input.DeadZone) ? Math.Clamp(settings.Input.DeadZone, 0.0, 0.9) : 0.25;
+            settings.Input.RepeatDelayMs = Math.Clamp(settings.Input.RepeatDelayMs, 0, 5000);
+            settings.Input.RepeatRateMs = Math.Clamp(settings.Input.RepeatRateMs, 16, 5000);
+            settings.Input.Bindings ??= new List<InputBinding>();
+            foreach (var binding in settings.Input.Bindings)
+                binding.DeadZone = double.IsFinite(binding.DeadZone) ? Math.Clamp(binding.DeadZone, 0.0, 0.9) : 0.25;
+            if (settings.Advanced.CacheSizeLimit < 128) settings.Advanced.CacheSizeLimit = 10240;
+            if (string.IsNullOrWhiteSpace(settings.Advanced.LogLevel)) settings.Advanced.LogLevel = "Info";
+            return settings;
         }
     }
 
@@ -58,9 +181,22 @@ namespace Arcadia.Core.Services
     {
         public string WheelOrientation { get; set; } = "Vertical";
         public string Theme { get; set; } = "Dark";
+        public string ThemePath { get; set; } = string.Empty;
         public bool ShowVideoBackgrounds { get; set; } = true;
+        public bool VideoPreviewsEnabled { get; set; } = true;
+        public int VideoPreviewDelayMs { get; set; } = 750;
+        public double VideoPreviewVolume { get; set; } = 0.5;
+        public bool VideoPreviewMuted { get; set; }
+        public bool AttractModeEnabled { get; set; }
+        public int AttractIdleSeconds { get; set; } = 60;
+        public int AttractIntervalSeconds { get; set; } = 8;
         public double AnimationSpeed { get; set; } = 1.0;
         public bool ShowGameStats { get; set; } = true;
+        public bool UseExperimentalDirect3D11 { get; set; } = false;
+        public bool AdaptiveRenderingQuality { get; set; } = true;
+        public string RenderingQuality { get; set; } = "Balanced";
+        public int TextureCacheBudgetMb { get; set; } = 256;
+        public int TargetFrameRate { get; set; } = 60;
     }
 
     public class GameLibrarySettings
@@ -138,6 +274,10 @@ namespace Arcadia.Core.Services
         public string SettingsKey { get; set; } = "F1";
         public string SearchKey { get; set; } = "F2";
         public string SmartWizardKey { get; set; } = "F3";
+        public double DeadZone { get; set; } = 0.25;
+        public int RepeatDelayMs { get; set; } = 400;
+        public int RepeatRateMs { get; set; } = 90;
+        public List<InputBinding> Bindings { get; set; } = new();
     }
 
     public class AdvancedSettings

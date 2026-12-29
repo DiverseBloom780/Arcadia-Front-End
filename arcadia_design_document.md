@@ -1,5 +1,7 @@
 # Arcadia Frontend Launcher: System Architecture and Feature Design
 
+> **Design status:** This document records proposed architecture and owner concepts. It is not a feature completion record; see [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md) for implementation evidence.
+
 This document outlines the proposed system architecture and detailed design for the unique features of the Arcadia frontend launcher, incorporating insights from the research phase and addressing all user requirements.
 
 ## 1. Overall System Architecture
