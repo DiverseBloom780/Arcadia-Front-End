@@ -20,7 +20,13 @@ public sealed class ReleaseAssetData
 {
     public string Name { get; init; } = string.Empty;
     public string DownloadUrl { get; init; } = string.Empty;
+    /// <summary>GitHub API asset URL. Works for private repositories with a token and redirects to a signed download.</summary>
+    public string ApiUrl { get; init; } = string.Empty;
     public long Size { get; init; }
+
+    /// <summary>Uses the API asset URL when it is trusted; otherwise falls back to the browser download URL.</summary>
+    public string EffectiveDownloadUrl =>
+        UpdateInstallerService.IsTrustedDownloadUrl(ApiUrl) ? ApiUrl : DownloadUrl;
 }
 
 public sealed class ReleaseData
@@ -71,6 +77,7 @@ internal sealed class OctokitReleaseProvider : IReleaseProvider
             {
                 Name = asset.Name,
                 DownloadUrl = asset.BrowserDownloadUrl,
+                ApiUrl = asset.Url,
                 Size = Convert.ToInt64(asset.Size)
             }).ToArray()
         }).ToArray();
@@ -110,12 +117,12 @@ public sealed class GitHubUpdater
                 {
                     Version = latest.TagName,
                     ReleaseNotes = latest.Body,
-                    DownloadUrl = installer?.DownloadUrl ?? (string.IsNullOrWhiteSpace(latest.HtmlUrl) ? latest.DownloadUrl : latest.HtmlUrl),
+                    DownloadUrl = installer?.EffectiveDownloadUrl ?? (string.IsNullOrWhiteSpace(latest.HtmlUrl) ? latest.DownloadUrl : latest.HtmlUrl),
                     PublishedAt = latest.PublishedAt ?? DateTimeOffset.Now,
-                    InstallerUrl = installer?.DownloadUrl ?? string.Empty,
+                    InstallerUrl = installer?.EffectiveDownloadUrl ?? string.Empty,
                     InstallerName = installer?.Name ?? string.Empty,
                     InstallerSizeBytes = installer?.Size ?? 0,
-                    ChecksumUrl = checksum?.DownloadUrl ?? string.Empty
+                    ChecksumUrl = checksum?.EffectiveDownloadUrl ?? string.Empty
                 }
             };
         }
@@ -131,7 +138,7 @@ public sealed class GitHubUpdater
         var executables = (release.Assets ?? Array.Empty<ReleaseAssetData>())
             .Where(asset => !string.IsNullOrWhiteSpace(asset.Name) &&
                             asset.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                            UpdateInstallerService.IsTrustedDownloadUrl(asset.DownloadUrl))
+                            UpdateInstallerService.IsTrustedDownloadUrl(asset.EffectiveDownloadUrl))
             .ToArray();
         return executables.FirstOrDefault(asset => asset.Name.StartsWith("ArcadiaSetup", StringComparison.OrdinalIgnoreCase))
                ?? executables.FirstOrDefault();
@@ -140,7 +147,7 @@ public sealed class GitHubUpdater
     public static ReleaseAssetData? SelectChecksumAsset(ReleaseData release, ReleaseAssetData installer) =>
         (release.Assets ?? Array.Empty<ReleaseAssetData>()).FirstOrDefault(asset =>
             string.Equals(asset.Name, installer.Name + ".sha256", StringComparison.OrdinalIgnoreCase) &&
-            UpdateInstallerService.IsTrustedDownloadUrl(asset.DownloadUrl));
+            UpdateInstallerService.IsTrustedDownloadUrl(asset.EffectiveDownloadUrl));
 
     private bool IsNewerThanCurrent(string latestVersion)
     {

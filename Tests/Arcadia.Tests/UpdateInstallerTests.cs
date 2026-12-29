@@ -44,6 +44,64 @@ public sealed class UpdateInstallerTests
     }
 
     [Fact]
+    public async Task UpdaterPrefersApiAssetUrlsForPrivateRepositoryDownloads()
+    {
+        const string apiInstaller = "https://api.github.com/repos/owner/repo/releases/assets/11";
+        const string apiChecksum = "https://api.github.com/repos/owner/repo/releases/assets/12";
+        var release = new ReleaseData
+        {
+            TagName = "v2.0.0",
+            Assets = new[]
+            {
+                new ReleaseAssetData { Name = "ArcadiaSetup-2.0.0.exe", DownloadUrl = InstallerUrl, ApiUrl = apiInstaller, Size = 12345 },
+                new ReleaseAssetData { Name = "ArcadiaSetup-2.0.0.exe.sha256", DownloadUrl = ChecksumUrl, ApiUrl = apiChecksum, Size = 80 }
+            }
+        };
+        var updater = new GitHubUpdater("owner", "repo", "1.1.0", new FakeReleaseProvider(new[] { release }));
+
+        var result = await updater.CheckForUpdatesAsync();
+
+        Assert.Equal(UpdateCheckStatus.UpdateAvailable, result.Status);
+        Assert.True(result.Update!.HasInstaller);
+        Assert.Equal(apiInstaller, result.Update.InstallerUrl);
+        Assert.Equal(apiChecksum, result.Update.ChecksumUrl);
+    }
+
+    [Fact]
+    public async Task UpdateDownloadRequestsApiAssetsWithOctetStreamAcceptHeader()
+    {
+        byte[] installerBytes = Encoding.UTF8.GetBytes("synthetic setup executable content");
+        string hash = Convert.ToHexString(SHA256.HashData(installerBytes)).ToLowerInvariant();
+        const string apiInstaller = "https://api.github.com/repos/owner/repo/releases/assets/11";
+        const string apiChecksum = "https://api.github.com/repos/owner/repo/releases/assets/12";
+        var handler = new StubHandler(request =>
+        {
+            string url = request.RequestUri!.ToString();
+            if (url == apiChecksum) return TextResponse($"{hash}  ArcadiaSetup-2.0.0.exe");
+            if (url == apiInstaller) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(installerBytes) };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        var service = new UpdateInstallerService(client, "test-token");
+        var update = new UpdateInfo { Version = "v2.0.0", InstallerUrl = apiInstaller, InstallerName = "ArcadiaSetup-2.0.0.exe", ChecksumUrl = apiChecksum };
+        string folder = Path.Combine(Path.GetTempPath(), "ArcadiaUpdateApiTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var result = await service.DownloadAsync(update, folder);
+
+            Assert.True(result.Success, result.ErrorMessage);
+            Assert.Equal(installerBytes, await File.ReadAllBytesAsync(result.InstallerPath));
+            Assert.Equal(2, handler.Accepts.Count);
+            Assert.All(handler.Accepts, accept => Assert.Contains("application/octet-stream", accept));
+            Assert.All(handler.Authorizations, header => Assert.Equal("Bearer test-token", header));
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UpdaterSkipsCurrentVersionAndRejectsUntrustedInstallerLinks()
     {
         var current = new GitHubUpdater("owner", "repo", "2.0.0", new FakeReleaseProvider(new[] { new ReleaseData { TagName = "v2.0.0" } }));
@@ -346,12 +404,14 @@ public sealed class UpdateInstallerTests
         public StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) => _responder = responder;
         public List<string> Requests { get; } = new();
         public List<string?> Authorizations { get; } = new();
+        public List<string> Accepts { get; } = new();
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Requests.Add(request.RequestUri!.ToString());
             Authorizations.Add(request.Headers.Authorization?.ToString());
+            Accepts.Add(request.Headers.Accept.ToString());
             return Task.FromResult(_responder(request));
         }
     }

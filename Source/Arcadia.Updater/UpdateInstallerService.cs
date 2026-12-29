@@ -148,11 +148,20 @@ public sealed class UpdateInstallerService
     {
         var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.Add(new ProductInfoHeaderValue("Arcadia-Updater", "1.0"));
-        if (_token != null && Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) &&
-            (string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase)))
+        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+            bool apiHost = string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase);
+            if (apiHost)
+            {
+                // Release asset API URLs return the file only with this media type, then redirect to a signed download.
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+            }
+            if (_token != null && (apiHost ||
+                string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(uri.Host, "www.github.com", StringComparison.OrdinalIgnoreCase)))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+            }
         }
         return request;
     }

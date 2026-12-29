@@ -1,6 +1,6 @@
 # Installer, releases and updates
 
-**Status:** implemented, compiled and automated-tested. On 2026-12-29 the built installer was exercised on temporary folders (silent install, overwrite with backup, installed app start in an isolated test profile, install with registry entry and shortcuts, full uninstall, setup window layout). The live GitHub release and download check is recorded in [testing](TESTING.md).
+**Status:** implemented, compiled and automated-tested. On 2026-12-29 the built installer was exercised on temporary folders (silent install, overwrite with backup, installed app start in an isolated test profile, install with registry entry and shortcuts, full uninstall, setup window layout). Push `a4675e9` ran the release workflow successfully and published release `v1.1.0`. A token-authenticated live check then detected `v1.1.0` from 1.0.0, reported `UpToDate` at 1.1.0, and downloaded the setup with a matching SHA-256. Starting setup from inside the running app and updating the owner profile were not exercised; see [testing](TESTING.md).
 
 ## What the setup executable does
 
@@ -59,7 +59,7 @@ The workflow uses the repository `GITHUB_TOKEN` with `contents: write`. No binar
 
 - `GitHubUpdater` reads the latest release from `UpdateSettings.GitHubOwner` / `GitHubRepository` (defaults `DiverseBloom780` / `Arcadia-Front-End`). Old placeholder values (`yourusername` / `Arcadia`) are replaced with these defaults when settings load.
 - The current version comes from the assembly version (`AppVersion.Current`, from `Directory.Build.props` or the workflow `-Version`), not from the editable settings file.
-- An update is offered when the latest release tag is a newer semantic version. The updater looks for an `ArcadiaSetup*.exe` asset on `github.com` / `objects.githubusercontent.com` and the matching `<asset>.sha256` asset. Releases without both assets show notes only.
+- An update is offered when the latest release tag is a newer semantic version. The updater looks for an `ArcadiaSetup*.exe` asset and the matching `<asset>.sha256` asset. It downloads through the GitHub API asset URLs (`api.github.com/.../releases/assets/<id>` with `Accept: application/octet-stream`, which redirect to a signed `release-assets.githubusercontent.com` download) when the release provides them, because this private repository returns 404 on `github.com/.../releases/download/...` page URLs with the owner token; otherwise it falls back to the asset's release page URL. Releases without both assets show notes only.
 - The **Updater** tab shows the version, release notes, an install button and download progress. **DOWNLOAD & INSTALL UPDATE** downloads to `%TEMP%\ArcadiaUpdate`, verifies the SHA-256 checksum, starts setup with `--silent --wait-for <pid> --relaunch`, then Arcadia closes. Setup waits for the process, backs up the old executable, installs the new one and starts Arcadia again.
 - The startup check (Settings → General → "Check for updates on startup") asks **Download and install it now?** when an update with an installer is available. **Yes** opens the Updater tab and starts the same verified download; **No** continues without changes. Arcadia never installs an update without this click.
 - Downloads and the installer path use HTTPS, a trusted-host check and a required SHA-256 match. The installer is unsigned; Windows SmartScreen may show a warning for downloaded setup files.
@@ -81,3 +81,4 @@ The token needs read access to the repository. The Git Credential Manager token 
 - Full installer per update (about 118 MB); no binary delta updates and no silent install without a click.
 - Windows x64 only, per-user install only (no all-users install, MSI or MSIX package).
 - The repository stays private until the owner changes it; a token is then needed on each PC.
+- A complete in-app update from a published GitHub release (start setup, wait for Arcadia to exit, silent install, relaunch) was not exercised inside the running app. The setup engine, uninstall path and download/checksum steps are covered by tests and temporary-folder checks.
