@@ -119,7 +119,7 @@ namespace Arcadia.Core.Services
             settings.Advanced ??= new AdvancedSettings();
 
             if (string.IsNullOrWhiteSpace(settings.General.ApplicationName)) settings.General.ApplicationName = "Arcadia";
-            if (string.IsNullOrWhiteSpace(settings.General.Version)) settings.General.Version = "1.0.0";
+            settings.General.Version = AppVersion.Current;
             string[] wheelModes = { "Vertical", "Horizontal", "Curved", "Angled" };
             if (!wheelModes.Contains(settings.UI.WheelOrientation, StringComparer.OrdinalIgnoreCase)) settings.UI.WheelOrientation = "Vertical";
             else settings.UI.WheelOrientation = wheelModes.First(mode => string.Equals(mode, settings.UI.WheelOrientation, StringComparison.OrdinalIgnoreCase));
@@ -138,8 +138,17 @@ namespace Arcadia.Core.Services
             settings.UI.AttractIntervalSeconds = Math.Clamp(settings.UI.AttractIntervalSeconds, 2, 120);
             if (string.IsNullOrWhiteSpace(settings.GameLibrary.DatabasePath)) settings.GameLibrary.DatabasePath = "%AppData%\\Arcadia\\games.db";
             if (string.IsNullOrWhiteSpace(settings.GameLibrary.MediaCachePath)) settings.GameLibrary.MediaCachePath = "%AppData%\\Arcadia\\Media";
-            if (string.IsNullOrWhiteSpace(settings.UpdateSettings.GitHubOwner)) settings.UpdateSettings.GitHubOwner = "yourusername";
-            if (string.IsNullOrWhiteSpace(settings.UpdateSettings.GitHubRepository)) settings.UpdateSettings.GitHubRepository = "Arcadia";
+            bool placeholderOwner = string.IsNullOrWhiteSpace(settings.UpdateSettings.GitHubOwner) ||
+                                    string.Equals(settings.UpdateSettings.GitHubOwner, "yourusername", StringComparison.OrdinalIgnoreCase);
+            if (placeholderOwner)
+            {
+                settings.UpdateSettings.GitHubOwner = "DiverseBloom780";
+                if (string.IsNullOrWhiteSpace(settings.UpdateSettings.GitHubRepository) ||
+                    string.Equals(settings.UpdateSettings.GitHubRepository, "Arcadia", StringComparison.OrdinalIgnoreCase))
+                    settings.UpdateSettings.GitHubRepository = "Arcadia-Front-End";
+            }
+            if (string.IsNullOrWhiteSpace(settings.UpdateSettings.GitHubRepository)) settings.UpdateSettings.GitHubRepository = "Arcadia-Front-End";
+            settings.UpdateSettings.GitHubToken = (settings.UpdateSettings.GitHubToken ?? string.Empty).Trim();
             if (settings.Media.MaxImageWidth < 64 || settings.Media.MaxImageWidth > 16384) settings.Media.MaxImageWidth = 1920;
             if (settings.Media.MaxImageHeight < 64 || settings.Media.MaxImageHeight > 16384) settings.Media.MaxImageHeight = 1080;
             settings.Input.GamepadIndex = Math.Clamp(settings.Input.GamepadIndex, 0, 3);
@@ -246,8 +255,9 @@ namespace Arcadia.Core.Services
 
     public class UpdateSettings
     {
-        public string GitHubOwner { get; set; } = "yourusername";
-        public string GitHubRepository { get; set; } = "Arcadia";
+        public string GitHubOwner { get; set; } = "DiverseBloom780";
+        public string GitHubRepository { get; set; } = "Arcadia-Front-End";
+        public string GitHubToken { get; set; } = string.Empty;
         public bool CheckForUpdatesOnStartup { get; set; } = true;
         public bool AutoDownloadUpdates { get; set; } = false;
         public bool ShowChangelog { get; set; } = true;

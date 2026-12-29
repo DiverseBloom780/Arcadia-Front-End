@@ -21,6 +21,7 @@
     <ProjectReference Include="..\Arcadia.Media\Arcadia.Media.csproj" />
     <ProjectReference Include="..\Arcadia.SmartWizard\Arcadia.SmartWizard.csproj" />
     <ProjectReference Include="..\Arcadia.Multiplayer\Arcadia.Multiplayer.csproj" />
+    <ProjectReference Include="..\Arcadia.Setup\Arcadia.Setup.csproj" />
   </ItemGroup>
 
   <ItemGroup>

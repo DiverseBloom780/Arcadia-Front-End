@@ -16,12 +16,21 @@ public sealed class UpdateCheckResult
     public string? ErrorMessage { get; init; }
 }
 
+public sealed class ReleaseAssetData
+{
+    public string Name { get; init; } = string.Empty;
+    public string DownloadUrl { get; init; } = string.Empty;
+    public long Size { get; init; }
+}
+
 public sealed class ReleaseData
 {
     public string TagName { get; init; } = string.Empty;
     public string Body { get; init; } = string.Empty;
     public string DownloadUrl { get; init; } = string.Empty;
+    public string HtmlUrl { get; init; } = string.Empty;
     public DateTimeOffset? PublishedAt { get; init; }
+    public IReadOnlyList<ReleaseAssetData> Assets { get; init; } = Array.Empty<ReleaseAssetData>();
 }
 
 public interface IReleaseProvider
@@ -32,17 +41,38 @@ public interface IReleaseProvider
 internal sealed class OctokitReleaseProvider : IReleaseProvider
 {
     private readonly GitHubClient _client = new(new ProductHeaderValue("Arcadia-Launcher"));
+
+    public OctokitReleaseProvider(string? token = null)
+    {
+        if (!string.IsNullOrWhiteSpace(token)) _client.Credentials = new Credentials(token.Trim());
+    }
+
     public async Task<IReadOnlyList<ReleaseData>> GetReleasesAsync(string owner, string repository, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var releases = await _client.Repository.Release.GetAll(owner, repository);
+        IReadOnlyList<Release> releases;
+        try
+        {
+            releases = await _client.Repository.Release.GetAll(owner, repository);
+        }
+        catch (NotFoundException ex)
+        {
+            throw new InvalidOperationException("The GitHub repository was not found or is private. Add a GitHub token in Settings or make the repository public.", ex);
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return releases.Select(release => new ReleaseData
         {
             TagName = release.TagName,
             Body = release.Body ?? string.Empty,
             DownloadUrl = release.Assets.Count > 0 ? release.Assets[0].BrowserDownloadUrl : release.HtmlUrl,
-            PublishedAt = release.PublishedAt
+            HtmlUrl = release.HtmlUrl,
+            PublishedAt = release.PublishedAt,
+            Assets = release.Assets.Select(asset => new ReleaseAssetData
+            {
+                Name = asset.Name,
+                DownloadUrl = asset.BrowserDownloadUrl,
+                Size = Convert.ToInt64(asset.Size)
+            }).ToArray()
         }).ToArray();
     }
 }
@@ -54,8 +84,13 @@ public sealed class GitHubUpdater
     private readonly string _repository;
     private readonly string _currentVersion;
 
-    public GitHubUpdater(string owner, string repository, string currentVersion, IReleaseProvider? provider = null)
-    { _owner = owner; _repository = repository; _currentVersion = currentVersion; _provider = provider ?? new OctokitReleaseProvider(); }
+    public GitHubUpdater(string owner, string repository, string currentVersion, IReleaseProvider? provider = null, string? token = null)
+    {
+        _owner = owner;
+        _repository = repository;
+        _currentVersion = currentVersion;
+        _provider = provider ?? new OctokitReleaseProvider(token);
+    }
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
     {
@@ -63,14 +98,25 @@ public sealed class GitHubUpdater
         try
         {
             var releases = await _provider.GetReleasesAsync(_owner, _repository, cancellationToken);
-            var latest = releases.FirstOrDefault();
+            var latest = releases.FirstOrDefault(release => !string.IsNullOrWhiteSpace(release.TagName));
             if (latest == null || !IsNewerThanCurrent(latest.TagName))
                 return new UpdateCheckResult { Status = UpdateCheckStatus.UpToDate };
+            ReleaseAssetData? installer = SelectInstallerAsset(latest);
+            ReleaseAssetData? checksum = installer == null ? null : SelectChecksumAsset(latest, installer);
             return new UpdateCheckResult
             {
                 Status = UpdateCheckStatus.UpdateAvailable,
-                Update = new UpdateInfo { Version = latest.TagName, ReleaseNotes = latest.Body, DownloadUrl = latest.DownloadUrl,
-                    PublishedAt = latest.PublishedAt ?? DateTimeOffset.Now }
+                Update = new UpdateInfo
+                {
+                    Version = latest.TagName,
+                    ReleaseNotes = latest.Body,
+                    DownloadUrl = installer?.DownloadUrl ?? (string.IsNullOrWhiteSpace(latest.HtmlUrl) ? latest.DownloadUrl : latest.HtmlUrl),
+                    PublishedAt = latest.PublishedAt ?? DateTimeOffset.Now,
+                    InstallerUrl = installer?.DownloadUrl ?? string.Empty,
+                    InstallerName = installer?.Name ?? string.Empty,
+                    InstallerSizeBytes = installer?.Size ?? 0,
+                    ChecksumUrl = checksum?.DownloadUrl ?? string.Empty
+                }
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -80,10 +126,26 @@ public sealed class GitHubUpdater
         }
     }
 
+    public static ReleaseAssetData? SelectInstallerAsset(ReleaseData release)
+    {
+        var executables = (release.Assets ?? Array.Empty<ReleaseAssetData>())
+            .Where(asset => !string.IsNullOrWhiteSpace(asset.Name) &&
+                            asset.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                            UpdateInstallerService.IsTrustedDownloadUrl(asset.DownloadUrl))
+            .ToArray();
+        return executables.FirstOrDefault(asset => asset.Name.StartsWith("ArcadiaSetup", StringComparison.OrdinalIgnoreCase))
+               ?? executables.FirstOrDefault();
+    }
+
+    public static ReleaseAssetData? SelectChecksumAsset(ReleaseData release, ReleaseAssetData installer) =>
+        (release.Assets ?? Array.Empty<ReleaseAssetData>()).FirstOrDefault(asset =>
+            string.Equals(asset.Name, installer.Name + ".sha256", StringComparison.OrdinalIgnoreCase) &&
+            UpdateInstallerService.IsTrustedDownloadUrl(asset.DownloadUrl));
+
     private bool IsNewerThanCurrent(string latestVersion)
     {
         if (string.IsNullOrWhiteSpace(_currentVersion)) return true;
-        try { return new Version(latestVersion.TrimStart('v')) > new Version(_currentVersion.TrimStart('v')); }
+        try { return new Version(latestVersion.TrimStart('v', 'V')) > new Version(_currentVersion.TrimStart('v', 'V')); }
         catch { return string.Compare(latestVersion, _currentVersion, StringComparison.OrdinalIgnoreCase) > 0; }
     }
 }
@@ -94,4 +156,10 @@ public class UpdateInfo
     public string ReleaseNotes { get; set; } = string.Empty;
     public string DownloadUrl { get; set; } = string.Empty;
     public DateTimeOffset PublishedAt { get; set; }
+    public string InstallerUrl { get; set; } = string.Empty;
+    public string InstallerName { get; set; } = string.Empty;
+    public long InstallerSizeBytes { get; set; }
+    public string ChecksumUrl { get; set; } = string.Empty;
+
+    public bool HasInstaller => !string.IsNullOrWhiteSpace(InstallerUrl) && !string.IsNullOrWhiteSpace(ChecksumUrl);
 }

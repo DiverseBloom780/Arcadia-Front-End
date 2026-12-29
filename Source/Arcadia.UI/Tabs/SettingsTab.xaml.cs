@@ -40,6 +40,7 @@ namespace Arcadia.UI.Tabs
             // General
             FullscreenToggle.IsChecked = s.General.StartFullscreen;
             UpdateToggle.IsChecked = s.General.CheckForUpdatesOnStartup;
+            GitHubTokenBox.Password = s.UpdateSettings.GitHubToken;
 
             // UI
             OrientationCombo.SelectedItem = OrientationCombo.Items.OfType<ComboBoxItem>()
@@ -252,6 +253,7 @@ namespace Arcadia.UI.Tabs
             _settingsManager.Settings.General.StartFullscreen = FullscreenToggle.IsChecked ?? true;
             _settingsManager.Settings.General.CheckForUpdatesOnStartup = UpdateToggle.IsChecked ?? true;
             _settingsManager.Settings.UpdateSettings.CheckForUpdatesOnStartup = UpdateToggle.IsChecked ?? true;
+            _settingsManager.Settings.UpdateSettings.GitHubToken = GitHubTokenBox.Password.Trim();
 
             // UI
             _settingsManager.Settings.UI.WheelOrientation = (OrientationCombo.SelectedItem as ComboBoxItem)?.Content.ToString() ?? "Vertical";

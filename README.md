@@ -30,6 +30,14 @@ dotnet build Arcadia.sln --no-restore
 dotnet test Tests/Arcadia.Tests/Arcadia.Tests.csproj --no-restore -p:Platform=x64
 ```
 
+Build the per-user Windows installer and its SHA-256 file:
+
+```powershell
+./build-installer.ps1
+```
+
+The setup executable is written to `dist\ArcadiaSetup-<version>.exe`. Every push to `main` runs tests, builds the installer and publishes a GitHub release with the setup executable. See [Installer, releases and updates](docs/RELEASE_AND_UPDATES.md).
+
 See [AGENTS.md](AGENTS.md) for development constraints.
 
 ## Project direction
@@ -43,6 +51,7 @@ See [AGENTS.md](AGENTS.md) for development constraints.
 - [Tracked build artifact inventory](docs/REPOSITORY_ARTIFACT_INVENTORY.md)
 - [Free feature parity](docs/FREE_FEATURES.md)
 - [Aurora redesign](docs/REDESIGN.md)
+- [Installer, releases and updates](docs/RELEASE_AND_UPDATES.md)
 
 ## Data and licensing
 

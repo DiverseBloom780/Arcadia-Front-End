@@ -25,6 +25,7 @@
     <ProjectReference Include="..\..\Source\Arcadia.Launchers\Arcadia.Launchers.csproj" />
     <ProjectReference Include="..\..\Source\Arcadia.SmartWizard\Arcadia.SmartWizard.csproj" />
     <ProjectReference Include="..\..\Source\Arcadia.Updater\Arcadia.Updater.csproj" />
+    <ProjectReference Include="..\..\Source\Arcadia.Setup\Arcadia.Setup.csproj" />
     <ProjectReference Include="..\..\Source\Arcadia.Multiplayer\Arcadia.Multiplayer.csproj" />
     <ProjectReference Include="..\..\Source\Arcadia.UI\Arcadia.UI.csproj" />
   </ItemGroup>

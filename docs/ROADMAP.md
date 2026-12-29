@@ -72,6 +72,12 @@ Status reflects the source and tests in this checkout. Proposed work is not a de
 
 **Next:** owner-assisted review of the Library metadata/favorite flows and the new menus against the owner library; exercise emulator-field save, assign-to-titles confirmation, emulator downloads and a plugin-driven rescan. There is no remote plugin marketplace; that remains out of scope.
 
+## Phase 4.7 — Installer, releases and updates
+
+**Implemented, compiled and automated-tested; installer, uninstall and setup window observed on temporary folders (2026-12-29):** a per-user WinForms setup (`Tools/Arcadia.Installer`, `Source/Arcadia.Setup`) that embeds the published single-file `Arcadia.exe`, installs under `%LocalAppData%\Programs\Arcadia`, creates shortcuts and an HKCU uninstall entry, backs up the previous executable and keeps `%AppData%\Arcadia` user data. `Arcadia.exe --uninstall` removes program files, shortcuts and the uninstall entry. `build-installer.ps1` produces `dist/ArcadiaSetup-<version>.exe` and a `.sha256` file. `.github/workflows/release.yml` runs the tests, builds the setup and publishes release `v<version>` on every push to `main` (first version 1.1.0, then patch increments). The Updater tab and startup prompt download the release setup, verify its SHA-256 and run setup silently with `--wait-for`/`--relaunch`. A GitHub token (Settings or `ARCADIA_GITHUB_TOKEN`) is required while the repository is private. See [Release and updates](RELEASE_AND_UPDATES.md).
+
+**Next:** run one complete live update from a published release inside the running app, sign the setup executable if a certificate is available, and decide whether the repository stays private.
+
 ## Competitive focus
 
 Current strengths are a native Windows/WPF approach, launcher/ROM import, persistent emulator config, owner-authored Smart Wizard repair workflow, additive per-game profiles/smart collections and a multiplayer provider seam. Theme runtime, video/attract policy and logical input bindings now exist but remain runtime-unverified. Gaps against current HyperSpin/LaunchBox documentation remain in broad theme/media ecosystem, theme authoring, polished controller-only setup/menus, large-library pagination/virtualization, verified video presentation and real multiplayer adapters. See current official [HyperSpin documentation](https://docs.hyperspin-fe.com/docs/hyperspin/using-hyperspin/) and [LaunchBox feature site](https://www.launchbox-app.com/); the comparison is feature-oriented and does not claim competitor benchmark superiority.

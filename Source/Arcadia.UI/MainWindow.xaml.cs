@@ -39,6 +39,7 @@ namespace Arcadia.UI
         private GameDatabase _gameDatabase = null!;
         private GameLauncher _gameLauncher = null!;
         private GitHubUpdater? _gitHubUpdater;
+        private UpdateInstallerService? _updateInstallerService;
         private GamepadService _gamepadService = null!;
         private DirectInputDeviceService _directInputService = null!;
         private InputMappingProfile _inputProfile = InputMappingProfile.CreateDefault();
@@ -141,15 +142,24 @@ namespace Arcadia.UI
                     new NetworkDiagnosticProvider(_multiplayerService)
                 }, mediaDownloader);
 
-            // Initialize GitHubUpdater if update settings are configured
-            if (!_dataPaths.IsTestMode && _settingsManager.Settings?.UpdateSettings != null)
-            {
-                _gitHubUpdater = new GitHubUpdater(
-                    _settingsManager.Settings.UpdateSettings.GitHubOwner,
-                    _settingsManager.Settings.UpdateSettings.GitHubRepository,
-                    _settingsManager.Settings.General.Version
-                );
-            }
+            RefreshUpdateServices();
+        }
+
+        private void RefreshUpdateServices()
+        {
+            _gitHubUpdater = null;
+            _updateInstallerService = null;
+            if (_dataPaths.IsTestMode || _settingsManager.Settings?.UpdateSettings == null) return;
+            var update = _settingsManager.Settings.UpdateSettings;
+            string token = ResolveGitHubToken(update);
+            _gitHubUpdater = new GitHubUpdater(update.GitHubOwner, update.GitHubRepository, AppVersion.Current, token: token);
+            _updateInstallerService = new UpdateInstallerService(token: token);
+        }
+
+        private static string ResolveGitHubToken(UpdateSettings update)
+        {
+            if (!string.IsNullOrWhiteSpace(update.GitHubToken)) return update.GitHubToken.Trim();
+            return Environment.GetEnvironmentVariable("ARCADIA_GITHUB_TOKEN")?.Trim() ?? string.Empty;
         }
 
         private void InitializeClock()
@@ -177,8 +187,24 @@ namespace Arcadia.UI
                 if (result.Status == UpdateCheckStatus.Failed)
                     _logger?.Write(ArcadiaLogLevel.Warning, "updater.startup_check_failed", result.ErrorMessage ?? "Update check failed.");
                 else if (result.Status == UpdateCheckStatus.UpdateAvailable && result.Update is { } update)
-                    await Dispatcher.InvokeAsync(() => MessageBox.Show($"Arcadia {update.Version} is available.\n\n{update.ReleaseNotes}",
-                        "Update Available", MessageBoxButton.OK, MessageBoxImage.Information));
+                {
+                    if (!update.HasInstaller)
+                    {
+                        await Dispatcher.InvokeAsync(() => MessageBox.Show(
+                            $"Arcadia {update.Version} is available.\n\n{update.ReleaseNotes}\n\nOpen the Updater tab to download it.",
+                            "Update Available", MessageBoxButton.OK, MessageBoxImage.Information));
+                        return;
+                    }
+                    var answer = await Dispatcher.InvokeAsync(() => MessageBox.Show(
+                        $"Arcadia {update.Version} is available.\n\n{update.ReleaseNotes}\n\nDownload and install it now? Arcadia will close and restart during the install.",
+                        "Update Available", MessageBoxButton.YesNo, MessageBoxImage.Information));
+                    if (answer == MessageBoxResult.Yes)
+                    {
+                        var updaterTab = new UpdaterTab(_gitHubUpdater, _settingsManager, _updateInstallerService);
+                        SwitchTab(updaterTab);
+                        await updaterTab.StartUpdateInstallAsync(update, confirm: false);
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -341,6 +367,7 @@ namespace Arcadia.UI
         private void ApplyRuntimeSettings()
         {
             if (_settingsManager?.Settings == null) return;
+            RefreshUpdateServices();
             WindowState = _settingsManager.Settings.General.StartFullscreen ? WindowState.Maximized : WindowState.Normal;
             // The redesigned shell always uses its own title bar; fullscreen only toggles the window state.
             _libraryScanService = CreateLibraryScanService();
@@ -525,7 +552,7 @@ namespace Arcadia.UI
         
         private void UpdaterButton_Click(object sender, RoutedEventArgs e)
         {
-            SwitchTab(new UpdaterTab(_gitHubUpdater, _settingsManager));
+            SwitchTab(new UpdaterTab(_gitHubUpdater, _settingsManager, _updateInstallerService));
         }
 
         private void SmartWizardButton_Click(object sender, RoutedEventArgs e)
@@ -846,7 +873,7 @@ namespace Arcadia.UI
             if (tabType == typeof(SmartWizardTab)) return CreateSmartWizardTab();
             if (tabType == typeof(LanPlayTab)) return new LanPlayTab(_multiplayerService, _games);
             if (tabType == typeof(SettingsTab)) return CreateSettingsTab();
-            if (tabType == typeof(UpdaterTab)) return new UpdaterTab(_gitHubUpdater, _settingsManager);
+            if (tabType == typeof(UpdaterTab)) return new UpdaterTab(_gitHubUpdater, _settingsManager, _updateInstallerService);
             return CreateGamesTab();
         }
 

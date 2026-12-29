@@ -65,10 +65,18 @@
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel>
                                     <TextBlock Text="Check for updates on startup" Style="{StaticResource CardTitleStyle}"/>
-                                    <TextBlock Text="Check a configured GitHub release feed and announce available updates." Style="{StaticResource CaptionTextStyle}" Margin="0,3,0,0"/>
+                                    <TextBlock Text="Check GitHub releases on startup and offer new versions with their installer." Style="{StaticResource CaptionTextStyle}" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <CheckBox x:Name="UpdateToggle" Grid.Column="1" VerticalAlignment="Center"/>
                             </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                            <StackPanel>
+                                <TextBlock Text="GitHub access token (optional)" Style="{StaticResource CardTitleStyle}"/>
+                                <TextBlock Text="Needed only when the GitHub repository is private. Arcadia also reads the ARCADIA_GITHUB_TOKEN environment variable." Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                <PasswordBox x:Name="GitHubTokenBox" Padding="8,6" Margin="0,10,0,0" MaxWidth="420" HorizontalAlignment="Left" Width="420"/>
+                                <TextBlock Text="The token is stored in your local settings file." Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,8,0,0"/>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
 

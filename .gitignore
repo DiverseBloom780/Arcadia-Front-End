@@ -66,6 +66,10 @@ artifacts/
 **/artifacts/
 **/TestResults/
 
+# Arcadia release outputs
+/dist/
+**/payload.zip
+
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
 

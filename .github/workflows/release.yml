@@ -1,0 +1,68 @@
+name: Build and release installer
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, for example 1.2.0. Leave empty to use the next patch version."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Compute release version
+        id: version
+        shell: pwsh
+        run: |
+          $requested = "${{ github.event.inputs.version }}"
+          $tags = @(git tag --list "v*" --sort=-v:refname)
+          $latest = $tags | Select-Object -First 1
+          if ($requested -and $requested.Trim().Length -gt 0) {
+            $version = $requested.Trim()
+          } elseif (-not $latest) {
+            [xml]$props = Get-Content "Directory.Build.props"
+            $version = [string]$props.Project.PropertyGroup.Version
+          } else {
+            $base = [string]$latest
+            if ($base.StartsWith("v") -or $base.StartsWith("V")) { $base = $base.Substring(1) }
+            $parts = $base.Split(".")
+            $version = "{0}.{1}.{2}" -f [int]$parts[0], [int]$parts[1], ([int]$parts[2] + 1)
+          }
+          if ($version.StartsWith("v") -or $version.StartsWith("V")) { $version = $version.Substring(1) }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid release version: $version" }
+          if (git tag --list "v$version") { throw "Tag v$version already exists" }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release version: $version"
+
+      - name: Run tests
+        shell: pwsh
+        run: dotnet test Tests/Arcadia.Tests/Arcadia.Tests.csproj -c Release -p:Platform=x64 -p:Version=${{ steps.version.outputs.version }} -v:q
+
+      - name: Build installer
+        shell: pwsh
+        run: ./build-installer.ps1 -Version "${{ steps.version.outputs.version }}" -SkipTests
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          gh release create "v$version" "dist/ArcadiaSetup-$version.exe" "dist/ArcadiaSetup-$version.exe.sha256" --target "${{ github.sha }}" --title "Arcadia v$version" --generate-notes
