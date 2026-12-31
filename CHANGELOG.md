@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Credential fields stay in Settings while typing (2026-12-31)
+
+- Global keyboard navigation now pauses while a text box, password box or editable combo box has focus. Before, typing `a` in a ScreenScraper credential field used the default "previous tab" hotkey and moved from Settings to LAN Play, discarding unsaved values. `Escape` in a focused field also no longer opens the exit prompt.
+- Build has 0 warnings and 0 errors; the existing 152 tests pass. The typed-input fix was not tried in a running app.
+
 ### Free Steam trailer video themes (2026-12-31)
 
 - Video themes now download without an account from Steam store microtrailers when ScreenScraper is not set or finds no video. Steam library games use the saved Steam App ID; other titles search the public Steam Store by game name with strict matching (exact name or a known edition suffix), then download the short MP4 microtrailer from Steam's CDN and save it as the title's video theme.

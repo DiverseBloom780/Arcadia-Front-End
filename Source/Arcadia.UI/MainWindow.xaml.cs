@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls; 
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -630,6 +631,10 @@ namespace Arcadia.UI
                 return;
             }
 
+            // Global navigation keys must not fire while the user types in a field.
+            // Otherwise letters such as A/D switch tabs and discard unsaved text.
+            if (IsTextEntryFocused()) return;
+
             if (e.Key == Key.Escape)
             {
                 ConfirmAndExit();
@@ -641,6 +646,13 @@ namespace Arcadia.UI
             if (!_settingsManager.Settings.Input.KeyboardEnabled) return;
             var binding = _inputProfile.Resolve(InputDeviceKind.Keyboard, e.Key.ToString(), "keyboard");
             if (binding != null && ExecuteInputAction(binding.Action)) e.Handled = true;
+        }
+
+        private static bool IsTextEntryFocused()
+        {
+            IInputElement? focused = Keyboard.FocusedElement;
+            return focused is TextBoxBase or PasswordBox ||
+                   (focused is ComboBox comboBox && comboBox.IsEditable);
         }
 
         private IReadOnlyList<InputDeviceDescriptor> GetInputDevices()
