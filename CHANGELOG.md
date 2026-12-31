@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### PlayStation artwork lookup by title ID and name (2026-12-31)
+
+- Artwork downloads now find the PlayStation title ID (`TITLE_ID` from `PARAM.SFO`, or patterns such as `CUSA-00900`, `PPSA-01234` or `SLUS-20946` in folder, file or title text) and use the game name instead of `eboot`.
+- ScreenScraper requests now include `systemeid` for PlayStation platforms (PlayStation 1-5, PSP, Vita), `serialnum` with the normalized title ID when present, and `romnom` with the resolved game name. If the title-ID request fails, the service retries by name with the same system ID. PlayStation 4 is now mapped to libretro thumbnails (keyless, limited box art), and libretro lookups ignore the generic `eboot` file stem.
+- Added 3 tests (title ID parsing from PARAM.SFO and folder/title fallbacks, ScreenScraper PlayStation 4 title-ID and name request, and name retry after a failed serial lookup) plus libretro PlayStation 4 candidate checks, so the suite is now **150 passing tests**, 0 failed; the build has 0 warnings and 0 errors. ScreenScraper requests were tested with mocked HTTP only; live ScreenScraper requests and PlayStation 4/5 artwork files were not downloaded.
+
 ### PlayStation eboot titles and library removal (2026-12-31)
 
 - PlayStation game folders with an `eboot.bin` executable now show the game name instead of `eboot`. `GameTitleResolver` reads the `TITLE` field from `PARAM.SFO` (`sce_sys\param.sfo`, next to `eboot.bin` or one folder above) and falls back to the game folder name. ROM import, manual **+ ADD GAME** and the Systems folder title check use it. Manual add now treats `eboot.bin` as a PlayStation game and needs a saved PlayStation emulator.

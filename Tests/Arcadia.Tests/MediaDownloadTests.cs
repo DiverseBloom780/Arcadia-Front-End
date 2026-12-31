@@ -16,6 +16,7 @@ public sealed class MediaDownloadTests
     {
         Assert.Equal("Nintendo - Super Nintendo Entertainment System", LibretroArtworkCatalog.GetRepository("SNES"));
         Assert.Equal("Sony - PlayStation 2", LibretroArtworkCatalog.GetRepository("Sony PlayStation 2"));
+        Assert.Equal("Sony - PlayStation 4", LibretroArtworkCatalog.GetRepository("PlayStation 4"));
         Assert.Equal("Sega - Mega Drive - Genesis", LibretroArtworkCatalog.GetRepository("Genesis"));
         Assert.Equal("Nintendo - Game Boy Advance", LibretroArtworkCatalog.GetRepository("Game Boy Advance"));
         Assert.Null(LibretroArtworkCatalog.GetRepository("Windows"));
@@ -26,6 +27,10 @@ public sealed class MediaDownloadTests
         Assert.Equal("Super Mario World (USA)", candidates[1]);
         Assert.Contains("Super Mario World", candidates);
         Assert.Contains("Super Mario World (Europe)", candidates);
+        var ps4Candidates = LibretroArtworkCatalog.BuildNameCandidates("Bloodborne", @"C:\Games\PS4\Bloodborne\eboot.bin");
+        Assert.Contains("Bloodborne", ps4Candidates);
+        Assert.Contains("Bloodborne (USA)", ps4Candidates);
+        Assert.DoesNotContain("eboot", ps4Candidates);
         Assert.Equal("Batman _ Robin", LibretroArtworkCatalog.Sanitize("Batman & Robin"));
 
         string url = LibretroArtworkCatalog.BuildUrl("Nintendo - Super Nintendo Entertainment System", "Named_Boxarts", "Super Mario World (USA)");
@@ -159,6 +164,96 @@ public sealed class MediaDownloadTests
     }
 
     [Fact]
+    public async Task DownloadArtworkUsesPlayStationTitleIdAndNameForScreenScraper()
+    {
+        using var root = new TemporaryDataRoot();
+        string titleFolder = Directory.CreateDirectory(Path.Combine(root.Paths.RootDirectory, "CUSA00900")).FullName;
+        string appFolder = Directory.CreateDirectory(Path.Combine(titleFolder, "app0")).FullName;
+        string sfoFolder = Directory.CreateDirectory(Path.Combine(titleFolder, "sce_sys")).FullName;
+        File.WriteAllBytes(Path.Combine(sfoFolder, "param.sfo"), BuildParamSfo(("TITLE", "Bloodborne"), ("TITLE_ID", "CUSA00900")));
+        string eboot = Path.Combine(appFolder, "eboot.bin");
+        File.WriteAllBytes(eboot, new byte[] { 1 });
+        var handler = new StubHandler(request =>
+        {
+            string url = request.RequestUri!.ToString();
+            if (url.StartsWith("https://api.screenscraper.fr/api2/jeuInfos.php?", StringComparison.Ordinal))
+            {
+                const string json = "{\"response\":{\"jeu\":{\"medias\":[{\"type\":\"box-2D\",\"url\":\"https://media.example/ps4-box.png\"}]}}}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            if (url.StartsWith("https://media.example/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(SampleBytes) };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        var settings = new MediaSettings
+        {
+            DownloadBoxArt = true, DownloadFanArt = false, DownloadLogos = false, DownloadVideoPreview = false,
+            ScreenScraperDeveloperId = "devid", ScreenScraperDeveloperPassword = "devsecret"
+        };
+        var game = new Game
+        {
+            Id = "ps4", Title = "Bloodborne", Platform = "PlayStation 4", LaunchType = LaunchType.Emulator, RomPath = eboot
+        };
+
+        var outcome = await new MediaDownloaderService(root.Paths, settings, client).DownloadArtworkAsync(game);
+
+        Assert.True(outcome.Updated);
+        Assert.Contains("ScreenScraper", outcome.Providers);
+        Assert.True(File.Exists(game.BoxArtPath));
+        var scraperRequests = handler.Requests.Where(url => url.Contains("api.screenscraper.fr", StringComparison.Ordinal)).ToList();
+        string scraperRequest = Assert.Single(scraperRequests);
+        Assert.Contains("systemeid=60", scraperRequest);
+        Assert.Contains("serialnum=CUSA-00900", scraperRequest);
+        Assert.Contains("romnom=Bloodborne", scraperRequest);
+        Assert.DoesNotContain("romnom=eboot", scraperRequest, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DownloadArtworkRetriesScreenScraperByNameWhenSerialLookupFails()
+    {
+        using var root = new TemporaryDataRoot();
+        string titleFolder = Directory.CreateDirectory(Path.Combine(root.Paths.RootDirectory, "CUSA00900")).FullName;
+        string eboot = Path.Combine(titleFolder, "eboot.bin");
+        File.WriteAllBytes(eboot, new byte[] { 1 });
+        var handler = new StubHandler(request =>
+        {
+            string url = request.RequestUri!.ToString();
+            if (url.StartsWith("https://api.screenscraper.fr/api2/jeuInfos.php?", StringComparison.Ordinal))
+            {
+                if (url.Contains("serialnum=", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                const string json = "{\"response\":{\"jeu\":{\"medias\":[{\"type\":\"box-2D\",\"url\":\"https://media.example/by-name.png\"}]}}}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            if (url.StartsWith("https://media.example/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(SampleBytes) };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        var settings = new MediaSettings
+        {
+            DownloadBoxArt = true, DownloadFanArt = false, DownloadLogos = false, DownloadVideoPreview = false,
+            ScreenScraperDeveloperId = "devid", ScreenScraperDeveloperPassword = "devsecret"
+        };
+        var game = new Game
+        {
+            Id = "ps4-fallback", Title = "Bloodborne", Platform = "PlayStation 4", LaunchType = LaunchType.Emulator, RomPath = eboot
+        };
+
+        var outcome = await new MediaDownloaderService(root.Paths, settings, client).DownloadArtworkAsync(game);
+
+        Assert.True(outcome.Updated);
+        Assert.True(File.Exists(game.BoxArtPath));
+        var scraperRequests = handler.Requests.Where(url => url.Contains("api.screenscraper.fr", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, scraperRequests.Count);
+        Assert.Contains("serialnum=CUSA-00900", scraperRequests[0]);
+        Assert.DoesNotContain("serialnum=", scraperRequests[1]);
+        Assert.Contains("systemeid=60", scraperRequests[1]);
+        Assert.Contains("romnom=Bloodborne", scraperRequests[1]);
+    }
+
+    [Fact]
     public void ImportLocalVideoThemeCopiesBacksUpAndRejectsBadFiles()
     {
         using var root = new TemporaryDataRoot();
@@ -189,6 +284,42 @@ public sealed class MediaDownloadTests
         Assert.Throws<FileNotFoundException>(() => service.ImportLocalVideoTheme(game, Path.Combine(root.Paths.RootDirectory, "missing.mp4")));
         Assert.True(MediaDownloaderService.IsSupportedVideoFile("C:\\theme.MP4"));
         Assert.False(MediaDownloaderService.IsSupportedVideoFile("C:\\theme.txt"));
+    }
+
+    private static byte[] BuildParamSfo(params (string Key, string Value)[] entries)
+    {
+        var keyTable = new List<byte>();
+        var dataTable = new List<byte>();
+        var table = new List<(ushort KeyOffset, uint DataLength, uint DataOffset)>();
+        foreach (var (key, value) in entries)
+        {
+            ushort keyOffset = (ushort)keyTable.Count;
+            keyTable.AddRange(Encoding.ASCII.GetBytes(key));
+            keyTable.Add(0);
+            byte[] valueBytes = Encoding.UTF8.GetBytes(value ?? string.Empty);
+            table.Add((keyOffset, (uint)valueBytes.Length, (uint)dataTable.Count));
+            dataTable.AddRange(valueBytes);
+        }
+        int keyTableStart = 20 + 16 * entries.Length;
+        int dataTableStart = keyTableStart + keyTable.Count;
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(new byte[] { 0, (byte)'P', (byte)'S', (byte)'F' });
+        writer.Write(0x00000101u);
+        writer.Write((uint)keyTableStart);
+        writer.Write((uint)dataTableStart);
+        writer.Write((uint)entries.Length);
+        foreach (var (keyOffset, dataLength, dataOffset) in table)
+        {
+            writer.Write(keyOffset);
+            writer.Write((ushort)0x0404);
+            writer.Write(dataLength);
+            writer.Write(dataLength);
+            writer.Write(dataOffset);
+        }
+        writer.Write(keyTable.ToArray());
+        writer.Write(dataTable.ToArray());
+        return stream.ToArray();
     }
 
     private sealed class StubHandler : HttpMessageHandler

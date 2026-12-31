@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Arcadia.Core.Services;
 
 namespace Arcadia.Media
 {
@@ -27,6 +28,7 @@ namespace Arcadia.Media
         private const string PlayStation = "Sony - PlayStation";
         private const string PlayStation2 = "Sony - PlayStation 2";
         private const string PlayStation3 = "Sony - PlayStation 3";
+        private const string PlayStation4 = "Sony - PlayStation 4";
         private const string Psp = "Sony - PlayStation Portable";
         private const string Vita = "Sony - PlayStation Vita";
         private const string Genesis = "Sega - Mega Drive - Genesis";
@@ -79,6 +81,8 @@ namespace Arcadia.Media
             ["playstation 2"] = PlayStation2,
             ["ps3"] = PlayStation3,
             ["playstation 3"] = PlayStation3,
+            ["ps4"] = PlayStation4,
+            ["playstation 4"] = PlayStation4,
             ["psp"] = Psp,
             ["playstation portable"] = Psp,
             ["ps vita"] = Vita,
@@ -139,7 +143,7 @@ namespace Arcadia.Media
         {
             var raw = new List<string>();
             string stem = string.IsNullOrWhiteSpace(romPath) ? string.Empty : Path.GetFileNameWithoutExtension(romPath).Trim();
-            if (stem.Length > 0)
+            if (stem.Length > 0 && !GameTitleResolver.IsPlayStationEboot(romPath))
             {
                 raw.Add(stem);
                 string? firstRegion = FirstRegionVariant(stem);

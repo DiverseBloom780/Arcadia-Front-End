@@ -482,6 +482,29 @@ public sealed class LibraryInfrastructureTests
     }
 
     [Fact]
+    public void PlayStationTitleIdUsesParamSfoAndPathOrTitleFallbacks()
+    {
+        using var temp = new TemporaryDirectory();
+        string titleFolder = Directory.CreateDirectory(Path.Combine(temp.Path, "CUSA00900")).FullName;
+        string appFolder = Directory.CreateDirectory(Path.Combine(titleFolder, "app0")).FullName;
+        string sfoFolder = Directory.CreateDirectory(Path.Combine(titleFolder, "sce_sys")).FullName;
+        File.WriteAllBytes(Path.Combine(sfoFolder, "param.sfo"),
+            BuildParamSfo(("TITLE", "Bloodborne"), ("TITLE_ID", "CUSA00900")));
+        string eboot = Path.Combine(appFolder, "eboot.bin");
+        File.WriteAllBytes(eboot, new byte[] { 1 });
+        Assert.Equal("CUSA-00900", GameTitleResolver.FindTitleId(eboot, string.Empty, "Bloodborne"));
+        Assert.Equal("Bloodborne", GameTitleResolver.ReadParamSfoTitle(Path.Combine(sfoFolder, "param.sfo")));
+
+        string ps5Folder = Directory.CreateDirectory(Path.Combine(temp.Path, "PPSA01234")).FullName;
+        string ps5Eboot = Path.Combine(ps5Folder, "eboot.bin");
+        File.WriteAllBytes(ps5Eboot, new byte[] { 1 });
+        Assert.Equal("PPSA-01234", GameTitleResolver.FindTitleId(ps5Eboot));
+
+        Assert.Equal("SLUS-20946", GameTitleResolver.FindTitleId(Path.Combine(temp.Path, "Game.iso"), string.Empty, "Gran Turismo 4 (SLUS-20946)"));
+        Assert.Null(GameTitleResolver.FindTitleId(Path.Combine(temp.Path, "Ordinary Game.pkg"), string.Empty, "Ordinary Game"));
+    }
+
+    [Fact]
     public async Task RomImportNamesPlayStationEbootFilesFromParamSfoAndFolderAndRepairsOnlyGenericTitles()
     {
         using var temp = new TemporaryDirectory();
@@ -635,26 +658,41 @@ public sealed class LibraryInfrastructureTests
         Assert.Equal(0, database.GetGame(game.Id)!.TimesPlayed);
     }
 
-    private static byte[] BuildParamSfo(string title)
+    private static byte[] BuildParamSfo(string title) => BuildParamSfo(new[] { ("TITLE", title) });
+
+    private static byte[] BuildParamSfo(params (string Key, string Value)[] entries)
     {
-        byte[] keys = { (byte)'T', (byte)'I', (byte)'T', (byte)'L', (byte)'E', 0 };
-        byte[] value = System.Text.Encoding.UTF8.GetBytes(title);
-        int keyTableStart = 20 + 16;
-        int dataTableStart = keyTableStart + keys.Length;
+        var keyTable = new List<byte>();
+        var dataTable = new List<byte>();
+        var table = new List<(ushort KeyOffset, uint DataLength, uint DataOffset)>();
+        foreach (var (key, value) in entries)
+        {
+            ushort keyOffset = (ushort)keyTable.Count;
+            keyTable.AddRange(System.Text.Encoding.ASCII.GetBytes(key));
+            keyTable.Add(0);
+            byte[] valueBytes = System.Text.Encoding.UTF8.GetBytes(value ?? string.Empty);
+            table.Add((keyOffset, (uint)valueBytes.Length, (uint)dataTable.Count));
+            dataTable.AddRange(valueBytes);
+        }
+        int keyTableStart = 20 + 16 * entries.Length;
+        int dataTableStart = keyTableStart + keyTable.Count;
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
         writer.Write(new byte[] { 0, (byte)'P', (byte)'S', (byte)'F' });
         writer.Write(0x00000101u);
         writer.Write((uint)keyTableStart);
         writer.Write((uint)dataTableStart);
-        writer.Write(1u);
-        writer.Write((ushort)0);
-        writer.Write((ushort)0x0404);
-        writer.Write((uint)value.Length);
-        writer.Write((uint)value.Length);
-        writer.Write(0u);
-        writer.Write(keys);
-        writer.Write(value);
+        writer.Write((uint)entries.Length);
+        foreach (var (keyOffset, dataLength, dataOffset) in table)
+        {
+            writer.Write(keyOffset);
+            writer.Write((ushort)0x0404);
+            writer.Write(dataLength);
+            writer.Write(dataLength);
+            writer.Write(dataOffset);
+        }
+        writer.Write(keyTable.ToArray());
+        writer.Write(dataTable.ToArray());
         return stream.ToArray();
     }
 

@@ -4,13 +4,26 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Arcadia.Core.Services
 {
-    /// <summary>Resolves readable game titles from file paths, including PlayStation eboot folders.</summary>
+    /// <summary>Resolves readable game titles and PlayStation serials from file paths and PARAM.SFO data.</summary>
     public static class GameTitleResolver
     {
         private const int MaxParamSfoBytes = 4 * 1024 * 1024;
+
+        private static readonly HashSet<string> PlayStationIdPrefixes = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "SCUS", "SCES", "SLUS", "SLES", "SLPS", "SLPM", "SCPS", "SIPS", "SLKA", "SLED", "SCAJ", "SCAZ", "SCED", "PBPX", "ESPM",
+            "UCUS", "UCES", "ULUS", "ULES", "ULJM", "ULJS", "ULKS", "NPUZ", "NPEZ", "NPUH", "NPEH", "NPUG", "NPEG", "NPUJ", "NPEJ", "NPJH", "NPJB",
+            "BCUS", "BLUS", "BCES", "BLES", "BCJS", "BLJS", "NPUB", "NPEB", "NPHB",
+            "PCSC", "PCSB", "PCSA", "PCSE", "PCSG", "VLES", "VLJS",
+            "CUSA", "PPSA", "PCAS", "PLAS", "ECAS", "EPAS"
+        };
+
+        private static readonly Regex SerialPattern = new(@"(?<![A-Za-z0-9])([A-Za-z]{4})[-_ ]?(\d{5})(?!\d)",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         public static bool IsPlayStationEboot(string? path)
         {
@@ -40,7 +53,7 @@ namespace Arcadia.Core.Services
                 string? directory = Path.GetDirectoryName(trimmed);
                 if (string.IsNullOrWhiteSpace(directory)) return fileNameTitle;
 
-                string? sfoTitle = FindParamSfoTitle(directory);
+                string? sfoTitle = FindParamSfoValue(directory, "TITLE");
                 if (!string.IsNullOrWhiteSpace(sfoTitle)) return sfoTitle!.Trim();
 
                 string folderTitle = FindFolderTitle(directory);
@@ -69,15 +82,19 @@ namespace Arcadia.Core.Services
         }
 
         /// <summary>Reads the TITLE value from a Sony PARAM.SFO file. Returns null for missing or invalid files.</summary>
-        public static string? ReadParamSfoTitle(string? sfoPath)
+        public static string? ReadParamSfoTitle(string? sfoPath) => ReadParamSfoValue(sfoPath, "TITLE");
+
+        /// <summary>Reads one UTF-8 string value from a Sony PARAM.SFO file. Returns null for missing or invalid files.</summary>
+        public static string? ReadParamSfoValue(string? sfoPath, string key)
         {
-            if (string.IsNullOrWhiteSpace(sfoPath)) return null;
+            if (string.IsNullOrWhiteSpace(sfoPath) || string.IsNullOrWhiteSpace(key)) return null;
             try
             {
                 var info = new FileInfo(sfoPath);
                 if (!info.Exists || info.Length < 20 || info.Length > MaxParamSfoBytes) return null;
                 byte[] bytes = File.ReadAllBytes(sfoPath);
-                return ParseParamSfoTitle(bytes);
+                var values = ParseParamSfoStrings(bytes);
+                return values.TryGetValue(key, out string? value) ? value : null;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
@@ -85,14 +102,57 @@ namespace Arcadia.Core.Services
             }
         }
 
-        private static string? ParseParamSfoTitle(byte[] bytes)
+        /// <summary>
+        /// Finds a PlayStation title ID such as CUSA-00900 from PARAM.SFO TITLE_ID data, a folder or file name,
+        /// or the title text. Returns null when no known PlayStation serial is present.
+        /// </summary>
+        public static string? FindTitleId(string? romPath, string? executablePath = null, string? title = null)
         {
-            if (bytes.Length < 20) return null;
-            if (bytes[0] != 0 || bytes[1] != (byte)'P' || bytes[2] != (byte)'S' || bytes[3] != (byte)'F') return null;
+            foreach (string? path in new[] { romPath, executablePath })
+            {
+                if (!IsPlayStationEboot(path)) continue;
+                string? directory = SafeDirectory(path);
+                if (string.IsNullOrWhiteSpace(directory)) continue;
+                string? sfoId = FindParamSfoValue(directory, "TITLE_ID");
+                string? titleId = ExtractTitleId(sfoId);
+                if (titleId != null) return titleId;
+            }
+            foreach (string? value in new[] { romPath, executablePath, title })
+            {
+                string? titleId = ExtractTitleId(value);
+                if (titleId != null) return titleId;
+            }
+            return null;
+        }
+
+        /// <summary>Extracts and normalizes a PlayStation serial (for example CUSA00900 to CUSA-00900) from text.</summary>
+        public static string? ExtractTitleId(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            foreach (Match match in SerialPattern.Matches(text))
+            {
+                string prefix = match.Groups[1].Value.ToUpperInvariant();
+                if (!PlayStationIdPrefixes.Contains(prefix)) continue;
+                return prefix + "-" + match.Groups[2].Value;
+            }
+            return null;
+        }
+
+        private static string? SafeDirectory(string? path)
+        {
+            try { return string.IsNullOrWhiteSpace(path) ? null : Path.GetDirectoryName(path.Trim()); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+        }
+
+        private static Dictionary<string, string> ParseParamSfoStrings(byte[] bytes)
+        {
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (bytes.Length < 20) return values;
+            if (bytes[0] != 0 || bytes[1] != (byte)'P' || bytes[2] != (byte)'S' || bytes[3] != (byte)'F') return values;
             uint keyTableStart = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8, 4));
             uint dataTableStart = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12, 4));
             uint entryCount = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16, 4));
-            if (entryCount > 4096) return null;
+            if (entryCount > 4096) return values;
 
             for (uint index = 0; index < entryCount; index++)
             {
@@ -109,20 +169,19 @@ namespace Arcadia.Core.Services
                 int keyEnd = Array.IndexOf(bytes, (byte)0, (int)keyStart);
                 if (keyEnd < 0) continue;
                 string key = Encoding.ASCII.GetString(bytes, (int)keyStart, keyEnd - (int)keyStart);
-                if (!key.Equals("TITLE", StringComparison.Ordinal)) continue;
-                if (dataFormat != 0x0404) return null;
+                if (dataFormat != 0x0404) continue;
 
                 long valueStart = (long)dataTableStart + dataOffset;
-                if (valueStart < 0 || valueStart >= bytes.Length || dataLength == 0) return null;
+                if (valueStart < 0 || valueStart >= bytes.Length || dataLength == 0) continue;
                 int available = (int)Math.Min((long)dataLength, bytes.Length - valueStart);
-                if (available <= 0) return null;
+                if (available <= 0) continue;
                 string value = Encoding.UTF8.GetString(bytes, (int)valueStart, available).TrimEnd('\0').Trim();
-                return value.Length == 0 ? null : value;
+                if (value.Length > 0) values[key] = value;
             }
-            return null;
+            return values;
         }
 
-        private static string? FindParamSfoTitle(string ebootDirectory)
+        private static string? FindParamSfoValue(string ebootDirectory, string key)
         {
             var candidates = new List<string>();
             string? directory = ebootDirectory;
@@ -136,8 +195,8 @@ namespace Arcadia.Core.Services
             }
             foreach (string candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                string? title = ReadParamSfoTitle(candidate);
-                if (!string.IsNullOrWhiteSpace(title)) return title;
+                string? value = ReadParamSfoValue(candidate, key);
+                if (!string.IsNullOrWhiteSpace(value)) return value;
             }
             return null;
         }
