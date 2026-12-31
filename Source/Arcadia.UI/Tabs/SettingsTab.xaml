@@ -226,7 +226,7 @@
                         <Border Style="{StaticResource SettingRowStyle}">
                             <StackPanel>
                                 <TextBlock Text="ScreenScraper credentials (optional)" Style="{StaticResource CardTitleStyle}"/>
-                                <TextBlock Text="ScreenScraper needs free developer credentials from screenscraper.fr. Steam, GOG and libretro thumbnails download without credentials. Video theme downloads need ScreenScraper; you can also set a local video in Library." Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                <TextBlock Text="ScreenScraper needs free developer credentials from screenscraper.fr. Steam, GOG and libretro thumbnails download without credentials. Video themes download without credentials from Steam store microtrailers when a matching Steam game exists; ScreenScraper is used when credentials are set. You can also set a local video in Library." Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                 <TextBlock Text="Developer ID" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,12,0,4"/>
                                 <TextBox x:Name="ScreenScraperDevIdBox" Padding="8,6"/>
                                 <TextBlock Text="Developer password" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,10,0,4"/>

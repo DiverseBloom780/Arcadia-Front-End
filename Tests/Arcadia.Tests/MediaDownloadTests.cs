@@ -254,6 +254,83 @@ public sealed class MediaDownloadTests
     }
 
     [Fact]
+    public async Task DownloadArtworkDownloadsFreeSteamMicrotrailerForMissingVideoTheme()
+    {
+        using var root = new TemporaryDataRoot();
+        var handler = new StubHandler(request =>
+        {
+            string url = request.RequestUri!.ToString();
+            if (url.StartsWith("https://store.steampowered.com/api/storesearch/?", StringComparison.Ordinal))
+            {
+                const string json = "{\"total\":1,\"items\":[{\"type\":\"app\",\"id\":620,\"name\":\"Portal 2\"}]}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            if (url.StartsWith("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?", StringComparison.Ordinal))
+            {
+                const string json = "{\"response\":{\"store_items\":[{\"success\":1,\"trailers\":{\"highlights\":[{\"microtrailer\":[" +
+                    "{\"filename\":\"620/3746/hash/1750108721/microtrailer.webm\",\"type\":\"video/webm\"}," +
+                    "{\"filename\":\"620/3746/hash/1750108721/microtrailer.mp4\",\"type\":\"video/mp4\"}]}]}}]}}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            if (url.StartsWith("https://video.akamai.steamstatic.com/store_trailers/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(SampleBytes) };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        var settings = new MediaSettings
+        {
+            DownloadBoxArt = false, DownloadFanArt = false, DownloadLogos = false, DownloadVideoPreview = true
+        };
+        var game = new Game { Id = "portal2", Title = "Portal 2", Platform = "PC", LaunchType = LaunchType.Standalone };
+
+        var outcome = await new MediaDownloaderService(root.Paths, settings, client).DownloadArtworkAsync(game);
+
+        Assert.True(outcome.Updated);
+        Assert.Contains("Steam trailer", outcome.Providers);
+        Assert.Contains("video theme", outcome.Downloaded);
+        Assert.EndsWith(".mp4", game.VideoPreviewPath, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(game.VideoPreviewPath));
+        Assert.Contains(handler.Requests, url => url.Contains("storesearch", StringComparison.Ordinal) && url.Contains("term=Portal%202", StringComparison.Ordinal));
+        Assert.Contains(handler.Requests, url => url.StartsWith("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?", StringComparison.Ordinal));
+        Assert.Contains(handler.Requests, url => url.EndsWith("/microtrailer.mp4", StringComparison.Ordinal));
+        Assert.DoesNotContain(handler.Requests, url => url.Contains("screenscraper", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task DownloadArtworkSteamGameUsesLauncherIdForMicrotrailerWithoutNameSearch()
+    {
+        using var root = new TemporaryDataRoot();
+        var handler = new StubHandler(request =>
+        {
+            string url = request.RequestUri!.ToString();
+            if (url.StartsWith("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?", StringComparison.Ordinal))
+            {
+                string decoded = Uri.UnescapeDataString(url);
+                if (!decoded.Contains("\"appid\":440", StringComparison.Ordinal)) return new HttpResponseMessage(HttpStatusCode.NotFound);
+                const string json = "{\"response\":{\"store_items\":[{\"success\":1,\"trailers\":{\"other_trailers\":[{\"microtrailer\":[" +
+                    "{\"filename\":\"440/393/hash/1749861208/microtrailer.mp4\",\"type\":\"video/mp4\"}]}]}}]}}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            if (url.StartsWith("https://video.akamai.steamstatic.com/store_trailers/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(SampleBytes) };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        var settings = new MediaSettings
+        {
+            DownloadBoxArt = false, DownloadFanArt = false, DownloadLogos = false, DownloadVideoPreview = true
+        };
+        var game = new Game { Id = "tf2", Title = "Team Fortress 2", Platform = "PC", LaunchType = LaunchType.Steam, LauncherId = "440" };
+
+        var outcome = await new MediaDownloaderService(root.Paths, settings, client).DownloadArtworkAsync(game);
+
+        Assert.True(outcome.Updated);
+        Assert.True(File.Exists(game.VideoPreviewPath));
+        Assert.DoesNotContain(handler.Requests, url => url.Contains("storesearch", StringComparison.Ordinal));
+        Assert.Contains(handler.Requests, url => url.Contains("api.steampowered.com/IStoreBrowseService/GetItems/v1/", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ImportLocalVideoThemeCopiesBacksUpAndRejectsBadFiles()
     {
         using var root = new TemporaryDataRoot();

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Free Steam trailer video themes (2026-12-31)
+
+- Video themes now download without an account from Steam store microtrailers when ScreenScraper is not set or finds no video. Steam library games use the saved Steam App ID; other titles search the public Steam Store by game name with strict matching (exact name or a known edition suffix), then download the short MP4 microtrailer from Steam's CDN and save it as the title's video theme.
+- ScreenScraper stays optional for its own theme videos and images. The Library missing-video message and the Settings > Media & Artwork caption now explain the free Steam trailer source. Steam store endpoints are undocumented and can rate limit requests.
+- Added 2 mocked-HTTP tests for the Steam name-search trailer download and the saved Steam App ID path, so the suite is now **152 passing tests**, 0 failed; the build has 0 warnings and 0 errors. Live checks on 2026-12-31 confirmed the public Steam store search and trailer list responses and that a returned microtrailer URL serves `video/mp4`; the app download flow itself was not run.
+
 ### PlayStation artwork lookup by title ID and name (2026-12-31)
 
 - Artwork downloads now find the PlayStation title ID (`TITLE_ID` from `PARAM.SFO`, or patterns such as `CUSA-00900`, `PPSA-01234` or `SLUS-20946` in folder, file or title text) and use the game name instead of `eboot`.

@@ -48,7 +48,7 @@ namespace Arcadia.Media
 
         /// <summary>
         /// Downloads missing box art, fan art, logos and video themes for one title. Existing files are never
-        /// overwritten. Steam, GOG and libretro thumbnails need no credentials; ScreenScraper is optional.
+        /// overwritten. Steam, GOG, Steam microtrailers and libretro thumbnails need no credentials; ScreenScraper is optional.
         /// </summary>
         public async Task<MediaDownloadOutcome> DownloadArtworkAsync(Game game, CancellationToken cancellationToken = default)
         {
@@ -83,6 +83,9 @@ namespace Arcadia.Media
                               Needs(game, "LogoPath", _settings.DownloadLogos);
             if (remainingImages && LibretroArtworkCatalog.GetRepository(game.Platform) is string repository)
                 await DownloadLibretroMediaAsync(game, repository, outcome, cancellationToken);
+
+            if (Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview))
+                await DownloadSteamTrailerAsync(game, outcome, cancellationToken);
 
             outcome.Message = BuildMessage(game, outcome, needBox, needFan, needLogo, needVideo);
             return outcome;
@@ -324,7 +327,7 @@ namespace Arcadia.Media
                 return "No new artwork downloaded. " + outcome.Errors[0];
             bool needsVideoOnly = !needBox && !needFan && !needLogo && needVideo && Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview);
             if (needsVideoOnly)
-                return "Only the video theme is missing. Video downloads need ScreenScraper credentials in Settings > Media & Artwork, or use SET VIDEO THEME to pick a local video.";
+                return "Only the video theme is missing. Free Steam microtrailers are tried when a matching Steam game exists, and ScreenScraper is used when credentials are set. You can also use SET VIDEO THEME to pick a local video.";
             bool hasAnySource = (game.LaunchType == LaunchType.Steam && !string.IsNullOrWhiteSpace(game.LauncherId)) ||
                                 game.LaunchType == LaunchType.GOG ||
                                 HasScreenScraperCredentials ||
@@ -380,6 +383,150 @@ namespace Arcadia.Media
                 "playstation vita" or "ps vita" or "psvita" or "psv" => "62",
                 _ => null
             };
+        }
+
+        private async Task DownloadSteamTrailerAsync(Game game, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
+        {
+            try
+            {
+                string? appId = null;
+                if (game.LaunchType == LaunchType.Steam && !string.IsNullOrWhiteSpace(game.LauncherId))
+                {
+                    string trimmedId = game.LauncherId.Trim();
+                    if (long.TryParse(trimmedId, out _)) appId = trimmedId;
+                }
+                if (appId == null)
+                {
+                    string searchName = ResolveSearchName(game);
+                    if (searchName.Length == 0 || IsGenericEbootTitle(searchName)) return;
+                    appId = await FindSteamAppIdAsync(searchName, cancellationToken);
+                }
+                if (appId == null) return;
+                string? videoUrl = await FindSteamMicrotrailerUrlAsync(appId, cancellationToken);
+                if (videoUrl == null) return;
+                string? video = await TryDownloadFirstAsync(game, outcome, "Video", cancellationToken, videoUrl);
+                if (Assign(game, outcome, "VideoPreviewPath", video, "video theme"))
+                    RecordProvider(outcome, "Steam trailer");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex) { AddError(outcome, "Steam trailer could not be reached: " + ex.Message); }
+        }
+
+        private async Task<string?> FindSteamAppIdAsync(string gameName, CancellationToken cancellationToken)
+        {
+            using var response = await _client.GetAsync(
+                $"https://store.steampowered.com/api/storesearch/?term={Uri.EscapeDataString(gameName)}&l=english&cc=US", cancellationToken);
+            if (!response.IsSuccessStatusCode) return null;
+            var json = JObject.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            if (json["items"] is not JArray items) return null;
+            string wanted = NormalizeSteamName(gameName);
+            if (wanted.Length == 0) return null;
+            string? bestId = null;
+            int bestScore = 0;
+            foreach (var item in items.OfType<JObject>())
+            {
+                if (!string.Equals(item["type"]?.ToString(), "app", StringComparison.OrdinalIgnoreCase)) continue;
+                string candidate = item["name"]?.ToString() ?? string.Empty;
+                int score = SteamNameMatchScore(wanted, NormalizeSteamName(candidate));
+                if (score <= bestScore) continue;
+                string? id = item["id"]?.ToString();
+                if (string.IsNullOrWhiteSpace(id) || !long.TryParse(id, out _)) continue;
+                bestId = id;
+                bestScore = score;
+                if (score == 100) break;
+            }
+            return bestId;
+        }
+
+        private async Task<string?> FindSteamMicrotrailerUrlAsync(string appId, CancellationToken cancellationToken)
+        {
+            var input = new JObject
+            {
+                ["ids"] = new JArray(new JObject { ["appid"] = long.Parse(appId) }),
+                ["context"] = new JObject { ["language"] = "english", ["country_code"] = "US" },
+                ["data_request"] = new JObject { ["include_trailers"] = true }
+            };
+            string url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" +
+                Uri.EscapeDataString(input.ToString(Newtonsoft.Json.Formatting.None));
+            using var response = await _client.GetAsync(url, cancellationToken);
+            if (!response.IsSuccessStatusCode) return null;
+            var json = JObject.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            if (json["response"]?["store_items"] is not JArray storeItems) return null;
+            var trailers = storeItems.OfType<JObject>().FirstOrDefault()?["trailers"] as JObject;
+            if (trailers == null) return null;
+            foreach (string section in new[] { "highlights", "other_trailers" })
+            {
+                if (trailers[section] is not JArray list) continue;
+                foreach (var trailer in list.OfType<JObject>())
+                {
+                    if (trailer["microtrailer"] is not JArray files) continue;
+                    foreach (var file in files.OfType<JObject>())
+                    {
+                        if (!string.Equals(file["type"]?.ToString(), "video/mp4", StringComparison.OrdinalIgnoreCase)) continue;
+                        string? filename = file["filename"]?.ToString();
+                        if (IsSafeSteamMediaPath(filename))
+                            return "https://video.akamai.steamstatic.com/store_trailers/" + filename;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static bool IsSafeSteamMediaPath(string? filename)
+        {
+            if (string.IsNullOrWhiteSpace(filename) || filename.Length > 300) return false;
+            if (filename.StartsWith("/", StringComparison.Ordinal) || filename.Contains("://", StringComparison.Ordinal)) return false;
+            foreach (string segment in filename.Split('/'))
+            {
+                if (segment.Length == 0 || segment == "." || segment == "..") return false;
+                foreach (char character in segment)
+                    if (!(char.IsLetterOrDigit(character) || character is '_' or '-' or '.')) return false;
+            }
+            return true;
+        }
+
+        private static string NormalizeSteamName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+            var builder = new System.Text.StringBuilder(name.Length);
+            bool lastWasSpace = true;
+            foreach (char raw in name.Trim().ToLowerInvariant())
+            {
+                if (raw == '&')
+                {
+                    if (!lastWasSpace) builder.Append(' ');
+                    builder.Append("and ");
+                    lastWasSpace = true;
+                }
+                else if (char.IsLetterOrDigit(raw))
+                {
+                    builder.Append(raw);
+                    lastWasSpace = false;
+                }
+                else if (raw is '\'' or '\u2019')
+                {
+                    // Possessive and contraction marks do not change game identity.
+                }
+                else if (char.IsWhiteSpace(raw) || raw is ':' or '-' or '.' or ',' or '!' or '?' or '+' or '/' or '(' or ')' or '[' or ']' or '_')
+                {
+                    if (!lastWasSpace) { builder.Append(' '); lastWasSpace = true; }
+                }
+            }
+            return builder.ToString().Trim();
+        }
+
+        private static int SteamNameMatchScore(string wanted, string candidate)
+        {
+            if (wanted.Length == 0 || candidate.Length == 0) return 0;
+            if (wanted == candidate) return 100;
+            string[] editionSuffixes =
+            {
+                " remastered", " remake", " definitive edition", " complete edition", " deluxe edition",
+                " game of the year edition", " directors cut", " enhanced edition", " special edition"
+            };
+            foreach (string suffix in editionSuffixes)
+                if (candidate == wanted + suffix || wanted == candidate + suffix) return 80;
+            return 0;
         }
 
         private bool HasScreenScraperCredentials =>
