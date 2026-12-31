@@ -60,7 +60,7 @@ namespace Arcadia.Launchers
                     var game = new Game
                     {
                         Id = StableId(path),
-                        Title = Path.GetFileNameWithoutExtension(path),
+                        Title = GameTitleResolver.ResolveTitle(path),
                         Platform = platform.Trim(),
                         ExecutablePath = emulator.ExecutablePath,
                         RomPath = path,

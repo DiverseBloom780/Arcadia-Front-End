@@ -569,6 +569,17 @@ namespace Arcadia.Core.Services
             if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException("The game no longer exists in the library.");
         }
 
+        /// <summary>Changes only the title, for safe repair of generic eboot entries.</summary>
+        public void UpdateGameTitle(string gameId, string title)
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+            using var command = new SqliteCommand("UPDATE Games SET Title = @Title WHERE Id = @Id", connection);
+            command.Parameters.AddWithValue("@Title", title ?? string.Empty);
+            command.Parameters.AddWithValue("@Id", gameId);
+            if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException("The game no longer exists in the library.");
+        }
+
         public void UpdateGameFavorite(string gameId, bool isFavorite)
         {
             using var connection = new SqliteConnection(_connectionString);

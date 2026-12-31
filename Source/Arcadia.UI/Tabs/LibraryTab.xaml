@@ -144,6 +144,7 @@
                         <Button x:Name="FavoriteButton" Content="TOGGLE FAVORITE" Style="{StaticResource PremiumButtonStyle}" HorizontalAlignment="Stretch" Margin="0,0,0,8" Click="ToggleFavorite_Click"/>
                         <Button x:Name="EditMetadataButton" Content="EDIT METADATA" Style="{StaticResource PremiumButtonStyle}" HorizontalAlignment="Stretch" Margin="0,0,0,8" Click="EditMetadata_Click"/>
                         <Button x:Name="LaunchGameButton" Content="▶  LAUNCH GAME" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Padding="16,12" Click="LaunchGame_Click"/>
+                        <Button x:Name="RemoveGameButton" Content="REMOVE FROM LIBRARY" Style="{StaticResource GhostButtonStyle}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Click="RemoveGame_Click"/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

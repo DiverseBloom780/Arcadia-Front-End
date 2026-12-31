@@ -191,6 +191,7 @@ namespace Arcadia.UI.Tabs
             if (FavoriteButton != null) FavoriteButton.IsEnabled = enabled;
             if (EditMetadataButton != null) EditMetadataButton.IsEnabled = enabled;
             if (LaunchGameButton != null) LaunchGameButton.IsEnabled = enabled;
+            if (RemoveGameButton != null) RemoveGameButton.IsEnabled = enabled;
             if (!enabled)
             {
                 if (DownloadArtworkButton != null) DownloadArtworkButton.IsEnabled = false;
@@ -517,7 +518,7 @@ namespace Arcadia.UI.Tabs
         {
             var openFileDialog = new Microsoft.Win32.OpenFileDialog
             {
-                Filter = "Games|*.exe;*.elf;*.pkg|PC Executables (*.exe)|*.exe|PS4 Games (*.elf;*.pkg)|*.elf;*.pkg|All files (*.*)|*.*",
+                Filter = "Games|*.exe;*.elf;*.pkg;eboot.bin|PC Executables (*.exe)|*.exe|PlayStation Games (*.elf;*.pkg;eboot.bin)|*.elf;*.pkg;eboot.bin|All files (*.*)|*.*",
                 Title = "Select Game Executable"
             };
 
@@ -528,32 +529,33 @@ namespace Arcadia.UI.Tabs
                 return;
             }
 
-            var fileName = Path.GetFileNameWithoutExtension(openFileDialog.FileName);
+            string fileName = GameTitleResolver.ResolveTitle(openFileDialog.FileName);
             var extension = Path.GetExtension(openFileDialog.FileName).ToLowerInvariant();
-            var isPS4 = extension == ".elf" || extension == ".pkg";
+            bool isPlayStation = extension == ".elf" || extension == ".pkg" || GameTitleResolver.IsPlayStationEboot(openFileDialog.FileName);
 
-            Emulator? ps4Emulator = null;
-            if (isPS4)
+            Emulator? playStationEmulator = null;
+            if (isPlayStation)
             {
-                ps4Emulator = FindPs4Emulator();
-                if (ps4Emulator == null)
+                playStationEmulator = FindPlayStationEmulator();
+                if (playStationEmulator == null)
                 {
-                    MessageBox.Show("Add or detect a PS4 emulator in Emulator Manager before adding PS4 games.",
-                        "PS4 Emulator Needed", MessageBoxButton.OK, MessageBoxImage.Information);
+                    MessageBox.Show("Add or detect a PlayStation emulator in Emulator Manager before adding PlayStation games.",
+                        "PlayStation Emulator Needed", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
             }
+            string platform = isPlayStation ? ResolvePlayStationPlatform(playStationEmulator!) : "PC";
 
             var newGame = new Game
             {
                 Id = "manual_" + Guid.NewGuid().ToString("N"),
                 Title = fileName,
-                ExecutablePath = isPS4 ? ps4Emulator!.ExecutablePath : openFileDialog.FileName,
-                RomPath = isPS4 ? openFileDialog.FileName : string.Empty,
-                Platform = isPS4 ? "PS4" : "PC",
-                LaunchType = isPS4 ? LaunchType.Emulator : LaunchType.Standalone,
-                EmulatorId = isPS4 ? ps4Emulator!.Id : string.Empty,
-                CommandLineArgs = isPS4 ? ps4Emulator!.CommandLineTemplate : string.Empty
+                ExecutablePath = isPlayStation ? playStationEmulator!.ExecutablePath : openFileDialog.FileName,
+                RomPath = isPlayStation ? openFileDialog.FileName : string.Empty,
+                Platform = platform,
+                LaunchType = isPlayStation ? LaunchType.Emulator : LaunchType.Standalone,
+                EmulatorId = isPlayStation ? playStationEmulator!.Id : string.Empty,
+                CommandLineArgs = isPlayStation ? playStationEmulator!.CommandLineTemplate : string.Empty
             };
 
             try
@@ -574,17 +576,31 @@ namespace Arcadia.UI.Tabs
             MessageBox.Show($"'{fileName}' has been added to your library.", "Game Added", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
-        private Emulator? FindPs4Emulator()
+        private Emulator? FindPlayStationEmulator()
         {
             if (_emulatorManager == null) return null;
             return _emulatorManager.GetAll().FirstOrDefault(emulator =>
                 File.Exists(emulator.ExecutablePath) &&
-                (emulator.Name?.Contains("Layra", StringComparison.OrdinalIgnoreCase) == true ||
-                 emulator.Name?.Contains("PS4", StringComparison.OrdinalIgnoreCase) == true ||
+                (ContainsAny(emulator.Name, "Layra", "PS4", "PS5", "PlayStation", "shadPS4", "SharpEmu", "Kyty") ||
                  emulator.SupportedPlatforms?.Any(platform => !string.IsNullOrWhiteSpace(platform) &&
                      (platform.Contains("PS4", StringComparison.OrdinalIgnoreCase) ||
-                      platform.Contains("PlayStation 4", StringComparison.OrdinalIgnoreCase) ||
-                      platform.Contains("PlayStation4", StringComparison.OrdinalIgnoreCase))) == true));
+                      platform.Contains("PS5", StringComparison.OrdinalIgnoreCase) ||
+                      platform.Contains("PlayStation", StringComparison.OrdinalIgnoreCase))) == true));
+        }
+
+        private static bool ContainsAny(string? value, params string[] terms) =>
+            value != null && terms.Any(term => value.Contains(term, StringComparison.OrdinalIgnoreCase));
+
+        private static string ResolvePlayStationPlatform(Emulator emulator)
+        {
+            var platforms = emulator.SupportedPlatforms ?? new List<string>();
+            bool supportsPs4 = platforms.Any(platform => !string.IsNullOrWhiteSpace(platform) &&
+                (platform.Contains("PS4", StringComparison.OrdinalIgnoreCase) || platform.Contains("PlayStation 4", StringComparison.OrdinalIgnoreCase)));
+            bool supportsPs5 = platforms.Any(platform => !string.IsNullOrWhiteSpace(platform) &&
+                (platform.Contains("PS5", StringComparison.OrdinalIgnoreCase) || platform.Contains("PlayStation 5", StringComparison.OrdinalIgnoreCase)));
+            if (supportsPs5 && !supportsPs4) return "PlayStation 5";
+            if (!supportsPs4 && !supportsPs5 && ContainsAny(emulator.Name, "PS5", "SharpEmu", "Kyty")) return "PlayStation 5";
+            return "PlayStation 4";
         }
 
         private static string ValueOrUnknown(string? value, string fallback) =>
@@ -607,6 +623,42 @@ namespace Arcadia.UI.Tabs
             if (!_gameLauncher.LaunchGame(selectedGame))
                 MessageBox.Show($"Arcadia could not launch {selectedGame.Title}. Check its launch settings and file paths.",
                     "Launch Failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private void RemoveGame_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedGame is not Game game)
+            {
+                MessageBox.Show("Select a game first.", "Remove from Library", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var answer = MessageBox.Show(
+                $"Remove '{game.Title}' from your library?\n\nThe game files stay on your PC. This only removes the library entry.",
+                "Remove from Library", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+            try
+            {
+                RemoveGameFromLibrary(game);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"The game could not be removed: {ex.Message}", "Remove from Library", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>Removes one game entry from the database and the visible library. Game files on disk are kept.</summary>
+        public void RemoveGameFromLibrary(Game game)
+        {
+            ArgumentNullException.ThrowIfNull(game);
+            if (_gameDatabase == null)
+                throw new InvalidOperationException("The game database is unavailable.");
+            _gameDatabase.DeleteGame(game.Id);
+            StopVideoTheme();
+            _games.Remove(game);
+            if (GameListView != null) GameListView.SelectedItem = null;
+            ClearGameDetails();
+            LoadFilterOptions();
+            ApplyFilters();
         }
 
         private void ToggleFavorite_Click(object sender, RoutedEventArgs e)

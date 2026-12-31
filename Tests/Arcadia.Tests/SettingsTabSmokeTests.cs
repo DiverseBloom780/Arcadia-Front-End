@@ -208,9 +208,11 @@ public sealed class SettingsTabSmokeTests
                 var placeholder = (StackPanel)tab.FindName("DetailPlaceholderPanel");
                 var placeholderText = (TextBlock)tab.FindName("DetailPlaceholderText");
                 var launch = (Button)tab.FindName("LaunchGameButton");
+                var remove = (Button)tab.FindName("RemoveGameButton");
                 var search = (TextBox)tab.FindName("SearchBox");
                 Assert.Equal("Select a game", title.Text);
                 Assert.False(launch.IsEnabled);
+                Assert.False(remove.IsEnabled);
                 Assert.Equal(Visibility.Visible, placeholder.Visibility);
                 Assert.Equal("Select a game to view details", placeholderText.Text);
 
@@ -222,12 +224,14 @@ public sealed class SettingsTabSmokeTests
                 Assert.Equal(Visibility.Visible, placeholder.Visibility);
                 Assert.Equal("No box art or fan art found for this game yet.", placeholderText.Text);
                 Assert.True(launch.IsEnabled);
+                Assert.True(remove.IsEnabled);
 
                 search.Text = "Bloodborne";
                 Layout(tab);
                 Assert.Equal("Select a game", title.Text);
                 Assert.Equal(string.Empty, info.Text);
                 Assert.False(launch.IsEnabled);
+                Assert.False(remove.IsEnabled);
                 Assert.Equal(Visibility.Visible, placeholder.Visibility);
                 Assert.Equal("Select a game to view details", placeholderText.Text);
                 Assert.Single(list.Items);
@@ -240,6 +244,15 @@ public sealed class SettingsTabSmokeTests
                 search.Text = string.Empty;
                 Layout(tab);
                 Assert.Equal("Bloodborne", title.Text);
+
+                tab.RemoveGameFromLibrary(games.First(game => game.Id == "g2"));
+                Layout(tab);
+                Assert.Null(database.GetGame("g2"));
+                Assert.Equal("Astro Bot", Assert.Single(games).Title);
+                Assert.Equal("Select a game", title.Text);
+                Assert.False(launch.IsEnabled);
+                Assert.False(remove.IsEnabled);
+                Assert.Equal("1 of 1 games shown", ((TextBlock)tab.FindName("LibraryStatusText")).Text);
             });
             Assert.Null(error);
         }

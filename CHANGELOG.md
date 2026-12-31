@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### PlayStation eboot titles and library removal (2026-12-31)
+
+- PlayStation game folders with an `eboot.bin` executable now show the game name instead of `eboot`. `GameTitleResolver` reads the `TITLE` field from `PARAM.SFO` (`sce_sys\param.sfo`, next to `eboot.bin` or one folder above) and falls back to the game folder name. ROM import, manual **+ ADD GAME** and the Systems folder title check use it. Manual add now treats `eboot.bin` as a PlayStation game and needs a saved PlayStation emulator.
+- Existing library entries titled `eboot` or `eboot.bin` are repaired on startup only when their path is a PlayStation eboot file and the resolved name is different. User-chosen titles are not changed. The repair updates only the `Title` column and logs a warning if it fails.
+- Added **REMOVE FROM LIBRARY** to the Library detail panel. It asks for confirmation, deletes only the library row and its playlist links, keeps the game files and media on disk, clears the selection and refreshes the list and filters.
+- Added 4 tests (PARAM.SFO and folder title resolution, eboot ROM import and title repair, single-game deletion with playlist cleanup, Systems eboot folder titles) and extended the Library WPF smoke test for the remove button and removal flow, so the suite is now **147 passing tests**, 0 failed; the build has 0 warnings and 0 errors. The new button and dialog were not viewed in a running app.
+
 ### Installer, automatic GitHub releases and in-app updates (2026-12-29)
 
 - Added a per-user Windows installer (`ArcadiaSetup-<version>.exe`) built by `build-installer.ps1`. The setup embeds the published single-file `Arcadia.exe` (about 75 MB; setup about 118 MB), installs to `%LocalAppData%\Programs\Arcadia` without administrator rights, creates a Start Menu shortcut and an optional desktop shortcut, writes an Apps & features entry under HKCU, backs up the previous executable to `backup\Arcadia.previous.exe` and writes `install.json`. It supports `--silent`, `--dir`, `--wait-for <pid>`, `--relaunch` and `--no-*` test switches. `Arcadia.exe --uninstall` removes the program files, shortcuts and uninstall entry and keeps `%AppData%\Arcadia` user data.

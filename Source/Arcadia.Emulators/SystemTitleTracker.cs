@@ -155,7 +155,7 @@ public sealed class SystemTitleTracker
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         if (!allowed.Contains(Path.GetExtension(file))) continue;
-                        string title = Path.GetFileNameWithoutExtension(file).Trim();
+                        string title = GameTitleResolver.ResolveTitle(file).Trim();
                         if (title.Length > 0) currentFolder.Add(title);
                     }
                 }

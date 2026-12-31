@@ -175,6 +175,35 @@ public sealed class SystemTitleTrackerTests
     }
 
     [Fact]
+    public async Task FolderTitlesUsePlayStationGameFolderNameForEbootFiles()
+    {
+        string root = TempDirectory();
+        try
+        {
+            string store = Path.Combine(root, "tracking.json");
+            string folder = Path.Combine(root, "PS4");
+            string firstGame = Directory.CreateDirectory(Path.Combine(folder, "Bloodborne")).FullName;
+            File.WriteAllBytes(Path.Combine(firstGame, "eboot.bin"), new byte[] { 1 });
+            var tracker = new SystemTitleTracker(store);
+            tracker.SetFolder("PlayStation 4", folder);
+            var extensions = new Dictionary<string, string[]> { ["PlayStation 4"] = new[] { ".bin" } };
+
+            var first = (await tracker.CheckForNewTitlesAsync(new[] { "PlayStation 4" }, Library(), extensions)).Single();
+            Assert.Equal(1, first.FolderTitleCount);
+
+            string secondGame = Directory.CreateDirectory(Path.Combine(folder, "Returnal")).FullName;
+            File.WriteAllBytes(Path.Combine(secondGame, "eboot.bin"), new byte[] { 1 });
+            var second = (await tracker.CheckForNewTitlesAsync(new[] { "PlayStation 4" }, Library(), extensions)).Single();
+            Assert.Equal(new[] { "Returnal" }, second.NewFolderTitles);
+            Assert.Equal(2, second.FolderTitleCount);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task DefaultExtensionsAreUsedWhenNoExtensionMapIsProvided()
     {
         string root = TempDirectory();

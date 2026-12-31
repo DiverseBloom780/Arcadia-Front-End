@@ -457,6 +457,78 @@ public sealed class LibraryInfrastructureTests
         Assert.All(database.GetAllGames(), game => Assert.Equal("emu", game.EmulatorId));
     }
 
+    [Fact]
+    public void PlayStationEbootTitlesUseParamSfoAndGameFolderInsteadOfEboot()
+    {
+        using var temp = new TemporaryDirectory();
+        string folderGame = Directory.CreateDirectory(Path.Combine(temp.Path, "Astro Bot")).FullName;
+        string folderEboot = Path.Combine(folderGame, "eboot.bin");
+        File.WriteAllBytes(folderEboot, new byte[] { 1, 2, 3 });
+        Assert.Equal("Astro Bot", GameTitleResolver.ResolveTitle(folderEboot));
+
+        string titleFolder = Directory.CreateDirectory(Path.Combine(temp.Path, "CUSA00900")).FullName;
+        string appFolder = Directory.CreateDirectory(Path.Combine(titleFolder, "app0")).FullName;
+        string sfoFolder = Directory.CreateDirectory(Path.Combine(titleFolder, "sce_sys")).FullName;
+        File.WriteAllBytes(Path.Combine(sfoFolder, "param.sfo"), BuildParamSfo("Bloodborne"));
+        string appEboot = Path.Combine(appFolder, "eboot.bin");
+        File.WriteAllBytes(appEboot, new byte[] { 1, 2, 3 });
+        Assert.Equal("Bloodborne", GameTitleResolver.ResolveTitle(appEboot));
+        Assert.Equal("Ordinary Game", GameTitleResolver.ResolveTitle(Path.Combine(temp.Path, "Ordinary Game.pkg")));
+
+        Assert.True(GameTitleResolver.TryRepairEbootTitle("eboot", appEboot, string.Empty, out string repaired));
+        Assert.Equal("Bloodborne", repaired);
+        Assert.False(GameTitleResolver.TryRepairEbootTitle("My Custom Name", appEboot, string.Empty, out _));
+        Assert.False(GameTitleResolver.TryRepairEbootTitle("eboot", Path.Combine(temp.Path, "game.iso"), string.Empty, out _));
+    }
+
+    [Fact]
+    public async Task RomImportNamesPlayStationEbootFilesFromParamSfoAndFolderAndRepairsOnlyGenericTitles()
+    {
+        using var temp = new TemporaryDirectory();
+        string romRoot = Directory.CreateDirectory(Path.Combine(temp.Path, "roms")).FullName;
+        string folderGame = Directory.CreateDirectory(Path.Combine(romRoot, "Returnal")).FullName;
+        string eboot = Path.Combine(folderGame, "eboot.bin");
+        File.WriteAllBytes(eboot, new byte[] { 1 });
+        string executable = Path.Combine(temp.Path, "emulator.exe");
+        File.WriteAllText(executable, "placeholder");
+        var database = new GameDatabase(Path.Combine(temp.Path, "library.db"));
+        var emulator = new Emulator { Id = "ps5", Name = "Test PS5", ExecutablePath = executable, CommandLineTemplate = "{rom}" };
+        var importer = new RomImportService(database);
+
+        var result = await importer.ImportAsync(romRoot, "PlayStation 5", emulator, new[] { ".bin" }, recursive: true);
+
+        Assert.Equal(1, result.GamesAdded);
+        var imported = Assert.Single(database.GetAllGames());
+        Assert.Equal("Returnal", imported.Title);
+        Assert.Equal(eboot, imported.RomPath);
+
+        database.UpdateGameTitle(imported.Id, "eboot");
+        database.UpdateGameFavorite(imported.Id, true);
+        Assert.True(GameTitleResolver.TryRepairEbootTitle("eboot", imported.RomPath, string.Empty, out string repaired));
+        database.UpdateGameTitle(imported.Id, repaired);
+        var saved = database.GetGame(imported.Id)!;
+        Assert.Equal("Returnal", saved.Title);
+        Assert.True(saved.IsFavorite);
+    }
+
+    [Fact]
+    public void DeleteGameRemovesGameAndPlaylistLinksOnly()
+    {
+        using var temp = new TemporaryDirectory();
+        var database = new GameDatabase(Path.Combine(temp.Path, "library.db"));
+        database.AddGame(new Game { Id = "keep", Title = "Keep", RomPath = "keep.rom" });
+        database.AddGame(new Game { Id = "remove", Title = "Remove", RomPath = "remove.rom" });
+        database.SavePlaylist(new SmartCollection { Id = "playlist", Name = "Playlist" });
+        database.AddGameToPlaylist("playlist", "keep");
+        database.AddGameToPlaylist("playlist", "remove");
+
+        database.DeleteGame("remove");
+
+        Assert.Null(database.GetGame("remove"));
+        Assert.NotNull(database.GetGame("keep"));
+        Assert.Equal(new[] { "keep" }, database.GetPlaylistGameIds("playlist"));
+    }
+
     [Theory]
     [InlineData("", "\"C:\\roms\\game.iso\"")]
     [InlineData("--fullscreen", "\"C:\\roms\\game.iso\" --fullscreen")]
@@ -561,6 +633,29 @@ public sealed class LibraryInfrastructureTests
 
         Assert.False(new GameLauncher(database, starter).LaunchGame(game));
         Assert.Equal(0, database.GetGame(game.Id)!.TimesPlayed);
+    }
+
+    private static byte[] BuildParamSfo(string title)
+    {
+        byte[] keys = { (byte)'T', (byte)'I', (byte)'T', (byte)'L', (byte)'E', 0 };
+        byte[] value = System.Text.Encoding.UTF8.GetBytes(title);
+        int keyTableStart = 20 + 16;
+        int dataTableStart = keyTableStart + keys.Length;
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(new byte[] { 0, (byte)'P', (byte)'S', (byte)'F' });
+        writer.Write(0x00000101u);
+        writer.Write((uint)keyTableStart);
+        writer.Write((uint)dataTableStart);
+        writer.Write(1u);
+        writer.Write((ushort)0);
+        writer.Write((ushort)0x0404);
+        writer.Write((uint)value.Length);
+        writer.Write((uint)value.Length);
+        writer.Write(0u);
+        writer.Write(keys);
+        writer.Write(value);
+        return stream.ToArray();
     }
 
     private sealed class TemporaryDirectory : IDisposable

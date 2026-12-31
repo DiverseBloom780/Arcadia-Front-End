@@ -231,7 +231,26 @@ namespace Arcadia.UI
         {
             try
             {
-                var games = await Task.Run(_gameDatabase.GetAllGames);
+                var games = await Task.Run(() =>
+                {
+                    var loaded = _gameDatabase.GetAllGames();
+                    foreach (var game in loaded)
+                    {
+                        if (!GameTitleResolver.TryRepairEbootTitle(game.Title, game.RomPath, game.ExecutablePath, out string repairedTitle))
+                            continue;
+                        try
+                        {
+                            _gameDatabase.UpdateGameTitle(game.Id, repairedTitle);
+                            game.Title = repairedTitle;
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.Write(ArcadiaLogLevel.Warning, "library.eboot_title_repair_failed",
+                                $"GameId={game.Id}; Title={game.Title}", ex);
+                        }
+                    }
+                    return loaded;
+                });
                 if (_isClosing) return;
                 _games.Clear();
                 _games.AddRange(games);
