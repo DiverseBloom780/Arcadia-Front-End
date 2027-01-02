@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Free artwork sources for PlayStation and non-Steam PC titles (2027-01-02)
+
+- Fixed DOWNLOAD ARTWORK failures for titles that had no free artwork source. PlayStation 4 and PlayStation 5 games now download box art, fan art and preview videos from the public PlayStation Store (by title ID or strict name search) without an account. Non-Steam PC and other titles now get box art, fan art and logos from the Steam store with the same strict name matching, plus the existing Steam microtrailer video theme. PlayStation images and videos are accepted only from Sony media hosts.
+- ScreenScraper failures now show the service response (for example HTTP 403) and explain that developer credentials are needed; a normal ScreenScraper member login alone does not enable the API. The missing-artwork message lists the free sources that were tried instead of saying that no artwork source exists. The Settings > Media & Artwork caption explains the free sources and optional developer credentials.
+- Added 5 mocked-HTTP tests (PS4 PlayStation Store by title ID, PS5 PlayStation Store name search, Steam store images and logo for a non-Steam title, ScreenScraper HTTP 403 message, and the no-match message with tried sources), so the suite is now **157 passing tests**, 0 failed; the build has 0 warnings and 0 errors. Live checks on 2027-01-02 in a temporary test-mode root downloaded PlayStation Store box/fan art and a preview MP4 for Bloodborne (PS4), PlayStation Store box art for ASTRO BOT (PS5), Steam store art, logo and trailer for Portal 2 and God of War Ragnarök, and libretro art for Super Mario World. The Library button in the running app was not clicked through.
+
 ### Credential fields stay in Settings while typing (2026-12-31)
 
 - Global keyboard navigation now pauses while a text box, password box or editable combo box has focus. Before, typing `a` in a ScreenScraper credential field used the default "previous tab" hotkey and moved from Settings to LAN Play, discarding unsaved values. `Escape` in a focused field also no longer opens the exit prompt.

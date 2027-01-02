@@ -331,6 +331,201 @@ public sealed class MediaDownloadTests
     }
 
     [Fact]
+    public async Task DownloadArtworkUsesPlayStationStoreByTitleIdForPs4Game()
+    {
+        using var root = new TemporaryDataRoot();
+        string folder = Directory.CreateDirectory(Path.Combine(root.Paths.RootDirectory, "CUSA00900")).FullName;
+        string eboot = Path.Combine(folder, "eboot.bin");
+        File.WriteAllBytes(eboot, new byte[] { 1 });
+        var handler = new StubHandler(request =>
+        {
+            string url = request.RequestUri!.ToString();
+            if (url.StartsWith("https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer/US/en/999/CUSA00900_00", StringComparison.Ordinal))
+            {
+                const string json = "{\"name\":\"Bloodborne\",\"images\":[" +
+                    "{\"type\":10,\"url\":\"https://vulcan.dl.playstation.net/img/ps4-box.png\"}," +
+                    "{\"type\":12,\"url\":\"https://vulcan.dl.playstation.net/img/ps4-hero.png\"}]," +
+                    "\"mediaList\":{\"screenshots\":[{\"url\":\"https://apollo2.dl.playstation.net/cdn/ps4-shot.jpg\"}]," +
+                    "\"previews\":[{\"url\":\"https://apollo2.dl.playstation.net/cdn/ps4-trailer.mp4\"}]}}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            if (url.StartsWith("https://vulcan.dl.playstation.net/", StringComparison.Ordinal) ||
+                url.StartsWith("https://apollo2.dl.playstation.net/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(SampleBytes) };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        var settings = new MediaSettings
+        {
+            DownloadBoxArt = true, DownloadFanArt = true, DownloadLogos = false, DownloadVideoPreview = true
+        };
+        var game = new Game
+        {
+            Id = "ps4-store", Title = "Bloodborne", Platform = "PlayStation 4", LaunchType = LaunchType.Emulator, RomPath = eboot
+        };
+
+        var outcome = await new MediaDownloaderService(root.Paths, settings, client).DownloadArtworkAsync(game);
+
+        Assert.True(outcome.Updated);
+        Assert.Contains("PlayStation Store", outcome.Providers);
+        Assert.Contains("BoxArtPath", outcome.ChangedColumns);
+        Assert.Contains("FanArtPath", outcome.ChangedColumns);
+        Assert.Contains("VideoPreviewPath", outcome.ChangedColumns);
+        Assert.True(File.Exists(game.BoxArtPath));
+        Assert.True(File.Exists(game.FanArtPath));
+        Assert.EndsWith(".mp4", game.VideoPreviewPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(handler.Requests, url => url.Contains("titlecontainer/US/en/999/CUSA00900_00", StringComparison.Ordinal));
+        Assert.Contains(handler.Requests, url => url.EndsWith("ps4-trailer.mp4", StringComparison.Ordinal));
+        Assert.DoesNotContain(handler.Requests, url => url.Contains("screenscraper", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task DownloadArtworkUsesPlayStationStoreNameSearchForPs5Game()
+    {
+        using var root = new TemporaryDataRoot();
+        var handler = new StubHandler(request =>
+        {
+            string url = request.RequestUri!.AbsoluteUri;
+            if (url.StartsWith("https://store.playstation.com/store/api/chihiro/00_09_000/tumbler/US/en/999/ASTRO%20BOT", StringComparison.Ordinal))
+            {
+                const string json = "{\"links\":[" +
+                    "{\"name\":\"ASTRO BOT Digital Deluxe Edition\",\"id\":\"UP9000-PPSA21564_00-DDE0000000000000\",\"playable_platform\":[\"PS5\"],\"images\":[{\"type\":10,\"url\":\"https://vulcan.dl.playstation.net/ap/rnd/deluxe.png\"}]}," +
+                    "{\"name\":\"ASTRO BOT\",\"id\":\"UP9000-PPSA21564_00-0000000000000000\",\"url\":\"https://store.playstation.com/store/api/chihiro/00_09_000/container/US/en/999/UP9000-PPSA21564_00-0000000000000000/1797501270\",\"playable_platform\":[\"PS5\"],\"images\":[{\"type\":10,\"url\":\"https://vulcan.dl.playstation.net/ap/rnd/astro.png\"}]}]}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            if (url.StartsWith("https://store.playstation.com/store/api/chihiro/00_09_000/container/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            if (url.StartsWith("https://vulcan.dl.playstation.net/ap/rnd/astro.png", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(SampleBytes) };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        var settings = new MediaSettings
+        {
+            DownloadBoxArt = true, DownloadFanArt = false, DownloadLogos = false, DownloadVideoPreview = false
+        };
+        var game = new Game
+        {
+            Id = "ps5-astro", Title = "ASTRO BOT", Platform = "PlayStation 5", LaunchType = LaunchType.Emulator,
+            RomPath = Path.Combine(root.Paths.RootDirectory, "PPSA21564", "eboot.bin")
+        };
+
+        var outcome = await new MediaDownloaderService(root.Paths, settings, client).DownloadArtworkAsync(game);
+
+        Assert.True(outcome.Updated, outcome.Message);
+        Assert.Contains("PlayStation Store", outcome.Providers);
+        Assert.Equal(new[] { "BoxArtPath" }, outcome.ChangedColumns.ToArray());
+        Assert.True(File.Exists(game.BoxArtPath));
+        Assert.Contains(handler.Requests, url => url.Contains("tumbler/US/en/999/ASTRO%20BOT", StringComparison.Ordinal));
+        Assert.Contains(handler.Requests, url => url.EndsWith("/astro.png", StringComparison.Ordinal));
+        Assert.DoesNotContain(handler.Requests, url => url.Contains("/ap/rnd/deluxe.png", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DownloadArtworkUsesSteamStoreImagesForNonSteamGame()
+    {
+        using var root = new TemporaryDataRoot();
+        var handler = new StubHandler(request =>
+        {
+            string url = request.RequestUri!.ToString();
+            if (url.StartsWith("https://store.steampowered.com/api/storesearch/?", StringComparison.Ordinal))
+            {
+                const string json = "{\"total\":1,\"items\":[{\"type\":\"app\",\"id\":2322010,\"name\":\"God of War Ragnar\u00f6k\"}]}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            if (url.StartsWith("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?", StringComparison.Ordinal))
+            {
+                const string json = "{\"response\":{\"store_items\":[{\"success\":1,\"trailers\":{\"highlights\":[{\"microtrailer\":[" +
+                    "{\"filename\":\"2322010/1/hash/1/microtrailer.mp4\",\"type\":\"video/mp4\"}]}]}}]}}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            if (url.StartsWith("https://cdn.cloudflare.steamstatic.com/steam/apps/2322010/", StringComparison.Ordinal) ||
+                url.StartsWith("https://video.akamai.steamstatic.com/store_trailers/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(SampleBytes) };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        var settings = new MediaSettings
+        {
+            DownloadBoxArt = true, DownloadFanArt = true, DownloadLogos = true, DownloadVideoPreview = true
+        };
+        var game = new Game { Id = "gow", Title = "God of War Ragnar\u00f6k", Platform = "PC", LaunchType = LaunchType.Standalone };
+
+        var outcome = await new MediaDownloaderService(root.Paths, settings, client).DownloadArtworkAsync(game);
+
+        Assert.True(outcome.Updated);
+        Assert.Contains("Steam", outcome.Providers);
+        Assert.Contains("Steam trailer", outcome.Providers);
+        Assert.Contains("BoxArtPath", outcome.ChangedColumns);
+        Assert.Contains("FanArtPath", outcome.ChangedColumns);
+        Assert.Contains("LogoPath", outcome.ChangedColumns);
+        Assert.Contains("VideoPreviewPath", outcome.ChangedColumns);
+        Assert.EndsWith("logo.png", game.LogoPath, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(game.VideoPreviewPath));
+        Assert.Contains(handler.Requests, url => url.Contains("storesearch", StringComparison.Ordinal) && url.Contains("term=God%20of%20War%20Ragnar%C3%B6k", StringComparison.Ordinal));
+        Assert.Contains(handler.Requests, url => url.EndsWith("/2322010/logo.png", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DownloadArtworkShowsScreenScraperCredentialFailure()
+    {
+        using var root = new TemporaryDataRoot();
+        var handler = new StubHandler(request =>
+        {
+            string url = request.RequestUri!.ToString();
+            if (url.StartsWith("https://api.screenscraper.fr/api2/jeuInfos.php?", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.Forbidden)
+                {
+                    Content = new StringContent("Verifier vos identifiants developpeur", Encoding.UTF8, "text/plain")
+                };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        var settings = new MediaSettings
+        {
+            DownloadBoxArt = true, DownloadFanArt = false, DownloadLogos = false, DownloadVideoPreview = false,
+            ScreenScraperDeveloperId = "devid", ScreenScraperDeveloperPassword = "devsecret"
+        };
+        var game = new Game
+        {
+            Id = "sc-fail", Title = "Test Racer", Platform = "PlayStation 2", LaunchType = LaunchType.Emulator,
+            RomPath = Path.Combine(root.Paths.RootDirectory, "Test Racer.iso")
+        };
+
+        var outcome = await new MediaDownloaderService(root.Paths, settings, client).DownloadArtworkAsync(game);
+
+        Assert.False(outcome.Updated);
+        string error = Assert.Single(outcome.Errors);
+        Assert.Contains("ScreenScraper request failed (HTTP 403)", error);
+        Assert.Contains("developer credentials", error);
+        Assert.DoesNotContain("devsecret", outcome.Message);
+        Assert.Contains("No new artwork downloaded.", outcome.Message);
+    }
+
+    [Fact]
+    public async Task DownloadArtworkReportsTriedFreeSourcesWhenNothingMatches()
+    {
+        using var root = new TemporaryDataRoot();
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var client = new HttpClient(handler);
+        var settings = new MediaSettings
+        {
+            DownloadBoxArt = true, DownloadFanArt = false, DownloadLogos = false, DownloadVideoPreview = false
+        };
+        var game = new Game { Id = "ps5-none", Title = "Unknown Quest", Platform = "PlayStation 5", LaunchType = LaunchType.Emulator };
+
+        var outcome = await new MediaDownloaderService(root.Paths, settings, client).DownloadArtworkAsync(game);
+
+        Assert.False(outcome.Updated);
+        Assert.Empty(outcome.Errors);
+        Assert.Contains("Steam store", outcome.SourcesTried);
+        Assert.Contains("PlayStation Store", outcome.SourcesTried);
+        Assert.Contains("No matching artwork was found for this title.", outcome.Message);
+        Assert.Contains("Tried: Steam store, PlayStation Store.", outcome.Message);
+        Assert.DoesNotContain("No artwork source is available", outcome.Message);
+    }
+
+    [Fact]
     public void ImportLocalVideoThemeCopiesBacksUpAndRejectsBadFiles()
     {
         using var root = new TemporaryDataRoot();

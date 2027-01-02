@@ -19,6 +19,7 @@ namespace Arcadia.Media
         public List<string> ChangedColumns { get; } = new();
         public List<string> Providers { get; } = new();
         public List<string> Errors { get; } = new();
+        public List<string> SourcesTried { get; } = new();
         public bool Updated => ChangedColumns.Count > 0;
         public string Message { get; set; } = string.Empty;
     }
@@ -48,7 +49,8 @@ namespace Arcadia.Media
 
         /// <summary>
         /// Downloads missing box art, fan art, logos and video themes for one title. Existing files are never
-        /// overwritten. Steam, GOG, Steam microtrailers and libretro thumbnails need no credentials; ScreenScraper is optional.
+        /// overwritten. Steam store images, PlayStation Store (PS4/PS5) art, GOG, Steam microtrailers and
+        /// libretro thumbnails need no credentials; ScreenScraper developer credentials are optional.
         /// </summary>
         public async Task<MediaDownloadOutcome> DownloadArtworkAsync(Game game, CancellationToken cancellationToken = default)
         {
@@ -65,10 +67,45 @@ namespace Arcadia.Media
                 return outcome;
             }
 
-            if (game.LaunchType == LaunchType.Steam && !string.IsNullOrWhiteSpace(game.LauncherId))
-                await DownloadSteamMediaAsync(game, outcome, cancellationToken);
-            else if (game.LaunchType == LaunchType.GOG && long.TryParse(game.LauncherId, out long gogProductId))
+            bool HasMissingSelectedMedia() =>
+                Needs(game, "BoxArtPath", _settings.DownloadBoxArt) ||
+                Needs(game, "FanArtPath", _settings.DownloadFanArt) ||
+                Needs(game, "LogoPath", _settings.DownloadLogos) ||
+                Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview);
+
+            if (game.LaunchType == LaunchType.GOG && long.TryParse(game.LauncherId, out long gogProductId))
+            {
+                RecordSource(outcome, "GOG");
                 await DownloadGogMediaAsync(game, gogProductId, outcome, cancellationToken);
+            }
+
+            string? steamAppId = null;
+            if (game.LaunchType == LaunchType.Steam && long.TryParse(game.LauncherId?.Trim(), out _))
+            {
+                steamAppId = game.LauncherId!.Trim();
+            }
+            else if (HasMissingSelectedMedia() && (ShouldTrySteamNameSearch(game) ||
+                     Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview)))
+            {
+                RecordSource(outcome, "Steam store");
+                try { steamAppId = await FindSteamAppIdAsync(ResolveSearchName(game), cancellationToken); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex) { AddError(outcome, "Steam store could not be reached: " + ex.Message); }
+            }
+            if (steamAppId != null)
+            {
+                RecordSource(outcome, "Steam store");
+                await DownloadSteamMediaAsync(game, steamAppId, outcome, cancellationToken);
+            }
+
+            if (IsPlayStationStorePlatform(game.Platform) &&
+                (Needs(game, "BoxArtPath", _settings.DownloadBoxArt) ||
+                 Needs(game, "FanArtPath", _settings.DownloadFanArt) ||
+                 Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview)))
+            {
+                RecordSource(outcome, "PlayStation Store");
+                await DownloadPlayStationStoreMediaAsync(game, outcome, cancellationToken);
+            }
 
             bool remainingImages = Needs(game, "BoxArtPath", _settings.DownloadBoxArt) ||
                                    Needs(game, "FanArtPath", _settings.DownloadFanArt) ||
@@ -76,20 +113,26 @@ namespace Arcadia.Media
             bool remainingVideo = Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview);
 
             if (HasScreenScraperCredentials && (remainingImages || remainingVideo))
+            {
+                RecordSource(outcome, "ScreenScraper");
                 await DownloadScreenScraperMediaAsync(game, outcome, cancellationToken);
+            }
 
             remainingImages = Needs(game, "BoxArtPath", _settings.DownloadBoxArt) ||
                               Needs(game, "FanArtPath", _settings.DownloadFanArt) ||
                               Needs(game, "LogoPath", _settings.DownloadLogos);
             if (remainingImages && LibretroArtworkCatalog.GetRepository(game.Platform) is string repository)
+            {
+                RecordSource(outcome, "libretro thumbnails");
                 await DownloadLibretroMediaAsync(game, repository, outcome, cancellationToken);
-
-            if (Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview))
-                await DownloadSteamTrailerAsync(game, outcome, cancellationToken);
+            }
 
             outcome.Message = BuildMessage(game, outcome, needBox, needFan, needLogo, needVideo);
             return outcome;
         }
+
+        private static bool ShouldTrySteamNameSearch(Game game) =>
+            LibretroArtworkCatalog.GetRepository(game.Platform) == null || IsPlayStationPlatform(game.Platform);
 
         /// <summary>
         /// Copies a user-selected video into Arcadia's media folder and returns the stored path.
@@ -140,25 +183,265 @@ namespace Arcadia.Media
             return AllowedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
         }
 
-        private async Task DownloadSteamMediaAsync(Game game, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
+        private async Task DownloadSteamMediaAsync(Game game, string appId, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
         {
-            string id = game.LauncherId;
+            if (!long.TryParse(appId, out _)) return;
+            string baseUrl = $"https://cdn.cloudflare.steamstatic.com/steam/apps/{appId}/";
             if (Needs(game, "BoxArtPath", _settings.DownloadBoxArt))
             {
                 string? box = await TryDownloadFirstAsync(game, outcome, "BoxArt", cancellationToken,
-                    $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/library_600x900_2x.jpg",
-                    $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/header.jpg");
+                    baseUrl + "library_600x900_2x.jpg", baseUrl + "header.jpg");
                 if (Assign(game, outcome, "BoxArtPath", box, "box art")) RecordProvider(outcome, "Steam");
-                if (Needs(game, "LogoPath", _settings.DownloadLogos) && Assign(game, outcome, "LogoPath", box, "logo"))
-                    RecordProvider(outcome, "Steam");
             }
             if (Needs(game, "FanArtPath", _settings.DownloadFanArt))
             {
                 string? fan = await TryDownloadFirstAsync(game, outcome, "FanArt", cancellationToken,
-                    $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/library_hero.jpg",
-                    $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/header.jpg");
+                    baseUrl + "library_hero.jpg", baseUrl + "header.jpg");
                 if (Assign(game, outcome, "FanArtPath", fan, "fan art")) RecordProvider(outcome, "Steam");
             }
+            if (Needs(game, "LogoPath", _settings.DownloadLogos))
+            {
+                string? logo = await TryDownloadFirstAsync(game, outcome, "Logo", cancellationToken,
+                    baseUrl + "logo.png", baseUrl + "logo_2x.png");
+                if (Assign(game, outcome, "LogoPath", logo, "logo")) RecordProvider(outcome, "Steam");
+            }
+            if (Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview))
+            {
+                try
+                {
+                    string? videoUrl = await FindSteamMicrotrailerUrlAsync(appId, cancellationToken);
+                    if (videoUrl != null)
+                    {
+                        string? video = await TryDownloadFirstAsync(game, outcome, "Video", cancellationToken, videoUrl);
+                        if (Assign(game, outcome, "VideoPreviewPath", video, "video theme"))
+                            RecordProvider(outcome, "Steam trailer");
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex) { AddError(outcome, "Steam trailer could not be reached: " + ex.Message); }
+            }
+        }
+
+        private async Task DownloadPlayStationStoreMediaAsync(Game game, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
+        {
+            try
+            {
+                string? titleId = GameTitleResolver.FindTitleId(game.RomPath, game.ExecutablePath, game.Title);
+                JObject? product = null;
+                string? storeTitleId = ToPlayStationStoreTitleId(titleId);
+                if (storeTitleId != null)
+                    product = await TryGetPlayStationTitleContainerAsync(storeTitleId, cancellationToken);
+                if (product == null)
+                    product = await FindPlayStationStoreProductAsync(ResolveSearchName(game), titleId, game.Platform, cancellationToken);
+                if (product == null) return;
+                await ApplyPlayStationStoreMediaAsync(game, outcome, product, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex) { AddError(outcome, "PlayStation Store could not be reached: " + ex.Message); }
+        }
+
+        private async Task<JObject?> TryGetPlayStationTitleContainerAsync(string storeTitleId, CancellationToken cancellationToken)
+        {
+            string url = "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer/US/en/999/" + Uri.EscapeDataString(storeTitleId);
+            using var response = await _client.GetAsync(url, cancellationToken);
+            if (!response.IsSuccessStatusCode) return null;
+            string body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(body)) return null;
+            try { return JObject.Parse(body); }
+            catch (Newtonsoft.Json.JsonException) { return null; }
+        }
+
+        private async Task<JObject?> FindPlayStationStoreProductAsync(string gameName, string? titleId, string? platform, CancellationToken cancellationToken)
+        {
+            string query = NormalizeStoreSearchQuery(gameName);
+            if (query.Length == 0) return null;
+            string url = "https://store.playstation.com/store/api/chihiro/00_09_000/tumbler/US/en/999/" +
+                Uri.EscapeDataString(query) + "?suggested_size=12&mode=game";
+            using var response = await _client.GetAsync(url, cancellationToken);
+            if (!response.IsSuccessStatusCode) return null;
+            string body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(body)) return null;
+            JObject json;
+            try { json = JObject.Parse(body); }
+            catch (Newtonsoft.Json.JsonException) { return null; }
+            if (json["links"] is not JArray links) return null;
+            string wanted = NormalizeSteamName(gameName);
+            if (wanted.Length == 0) return null;
+            string? wantedTitleId = CompactTitleId(titleId);
+            JObject? best = null;
+            int bestScore = 0;
+            foreach (var link in links.OfType<JObject>())
+            {
+                string candidateName = link["name"]?.ToString() ?? string.Empty;
+                int nameScore = PlayStationNameMatchScore(wanted, NormalizeSteamName(candidateName));
+                if (nameScore == 0) continue;
+                int score = nameScore * 10 + PlayStationPlatformScore(link, platform);
+                if (wantedTitleId != null && CompactTitleId(link["id"]?.ToString())?.Contains(wantedTitleId, StringComparison.Ordinal) == true)
+                    score += 1000;
+                if (score <= bestScore) continue;
+                best = link;
+                bestScore = score;
+            }
+            if (best == null) return null;
+            return await TryGetPlayStationProductDetailsAsync(best, cancellationToken) ?? best;
+        }
+
+        private async Task<JObject?> TryGetPlayStationProductDetailsAsync(JObject link, CancellationToken cancellationToken)
+        {
+            string? rawUrl = link["url"]?.ToString();
+            if (!IsSafePlayStationStoreApiUrl(rawUrl)) return null;
+            try
+            {
+                using var response = await _client.GetAsync(rawUrl, cancellationToken);
+                if (!response.IsSuccessStatusCode) return null;
+                string body = await response.Content.ReadAsStringAsync(cancellationToken);
+                if (string.IsNullOrWhiteSpace(body)) return null;
+                var product = JObject.Parse(body);
+                return product["images"] is JArray || product["mediaList"] is JObject ? product : null;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is HttpRequestException or Newtonsoft.Json.JsonException or IOException) { return null; }
+        }
+
+        private async Task ApplyPlayStationStoreMediaAsync(Game game, MediaDownloadOutcome outcome, JObject product, CancellationToken cancellationToken)
+        {
+            var boxUrls = PlayStationImageUrls(product, 10).ToList();
+            if (boxUrls.Count == 0) boxUrls.AddRange(PlayStationImageUrls(product, 12, 13));
+            var fanUrls = PlayStationImageUrls(product, 12, 13)
+                .Concat(PlayStationScreenshotUrls(product))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var videoUrls = PlayStationVideoUrls(product);
+
+            if (Needs(game, "BoxArtPath", _settings.DownloadBoxArt))
+            {
+                string? box = await TryDownloadFirstAsync(game, outcome, "BoxArt", cancellationToken, boxUrls.ToArray());
+                if (Assign(game, outcome, "BoxArtPath", box, "box art")) RecordProvider(outcome, "PlayStation Store");
+            }
+            if (Needs(game, "FanArtPath", _settings.DownloadFanArt))
+            {
+                string? fan = await TryDownloadFirstAsync(game, outcome, "FanArt", cancellationToken, fanUrls.ToArray());
+                if (Assign(game, outcome, "FanArtPath", fan, "fan art")) RecordProvider(outcome, "PlayStation Store");
+            }
+            if (Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview))
+            {
+                string? video = await TryDownloadFirstAsync(game, outcome, "Video", cancellationToken, videoUrls.ToArray());
+                if (Assign(game, outcome, "VideoPreviewPath", video, "video theme")) RecordProvider(outcome, "PlayStation Store");
+            }
+        }
+
+        private static IEnumerable<string> PlayStationImageUrls(JObject product, params int[] types)
+        {
+            if (product["images"] is not JArray images) yield break;
+            foreach (var image in images.OfType<JObject>())
+            {
+                int type = image["type"]?.Value<int?>() ?? -1;
+                if (!types.Contains(type)) continue;
+                string? url = SafeHttpsPlayStationUrl(image["url"]?.ToString(), video: false);
+                if (url != null) yield return url;
+            }
+        }
+
+        private static IEnumerable<string> PlayStationScreenshotUrls(JObject product)
+        {
+            if (product["mediaList"] is not JObject mediaList || mediaList["screenshots"] is not JArray screenshots) yield break;
+            foreach (var screenshot in screenshots.OfType<JObject>())
+            {
+                string? url = SafeHttpsPlayStationUrl(screenshot["url"]?.ToString(), video: false);
+                if (url != null) yield return url;
+            }
+        }
+
+        private static IReadOnlyList<string> PlayStationVideoUrls(JObject product)
+        {
+            var urls = new List<string>();
+            void Add(JToken? token)
+            {
+                if (token is not JArray list) return;
+                foreach (var item in list.OfType<JObject>())
+                {
+                    string? url = SafeHttpsPlayStationUrl(item["url"]?.ToString(), video: true);
+                    if (url != null) urls.Add(url);
+                }
+            }
+            if (product["mediaList"] is JObject mediaList) Add(mediaList["previews"]);
+            Add(product["promomedia"]);
+            return urls.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static string? SafeHttpsPlayStationUrl(string? rawUrl, bool video)
+        {
+            if (string.IsNullOrWhiteSpace(rawUrl)) return null;
+            if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out Uri? uri)) return null;
+            if (uri.Scheme != Uri.UriSchemeHttps) return null;
+            string host = uri.Host.ToLowerInvariant();
+            bool trusted = host.EndsWith(".playstation.net", StringComparison.Ordinal) ||
+                           host.EndsWith(".playstation.com", StringComparison.Ordinal) ||
+                           host.EndsWith(".sonyentertainmentnetwork.com", StringComparison.Ordinal);
+            if (!trusted) return null;
+            if (video && !uri.AbsolutePath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) return null;
+            return uri.AbsoluteUri;
+        }
+
+        private static bool IsSafePlayStationStoreApiUrl(string? rawUrl)
+        {
+            if (string.IsNullOrWhiteSpace(rawUrl)) return false;
+            if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out Uri? uri)) return false;
+            return uri.Scheme == Uri.UriSchemeHttps &&
+                   uri.Host.Equals("store.playstation.com", StringComparison.OrdinalIgnoreCase) &&
+                   uri.AbsolutePath.StartsWith("/store/api/chihiro/", StringComparison.Ordinal);
+        }
+
+        private static string? ToPlayStationStoreTitleId(string? titleId)
+        {
+            string? compact = CompactTitleId(titleId);
+            if (compact == null || compact.Length != 9) return null;
+            if (!compact.Take(4).All(char.IsLetter) || !compact.Skip(4).All(char.IsDigit)) return null;
+            return compact + "_00";
+        }
+
+        private static string? CompactTitleId(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            string compact = new string(value.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+            return compact.Length >= 9 ? compact : null;
+        }
+
+        private static string NormalizeStoreSearchQuery(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+            var builder = new System.Text.StringBuilder(name.Length);
+            foreach (char raw in name.Trim())
+            {
+                if (raw is '\'' or '\u2019' or '\u2122' or '\u00AE' or '\u00A9') continue;
+                builder.Append(raw);
+            }
+            return string.Join(" ", builder.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        private static int PlayStationNameMatchScore(string wanted, string candidate)
+        {
+            if (wanted.Length == 0 || candidate.Length == 0) return 0;
+            int score = SteamNameMatchScore(wanted, candidate);
+            if (score >= 80) return score;
+            foreach (string suffix in new[] { " ps5", " ps4", " ps4 and ps5", " ps5 and ps4", " ps5 ps4" })
+                if (candidate == wanted + suffix || wanted == candidate + suffix) return 85;
+            return 0;
+        }
+
+        private static int PlayStationPlatformScore(JObject link, string? gamePlatform)
+        {
+            string platforms = link["playable_platform"] is JArray list
+                ? string.Join(" ", list.Values<string>()).ToUpperInvariant()
+                : string.Empty;
+            string key = NormalizePlatformKey(gamePlatform);
+            bool wantsPs5 = key is "playstation 5" or "ps5";
+            bool wantsPs4 = key is "playstation 4" or "ps4";
+            bool hasPs5 = platforms.Contains("PS5", StringComparison.Ordinal);
+            bool hasPs4 = platforms.Contains("PS4", StringComparison.Ordinal);
+            if (wantsPs5) return hasPs5 ? 20 : hasPs4 ? 5 : 0;
+            if (wantsPs4) return hasPs4 ? 20 : 0;
+            return 0;
         }
 
         private async Task DownloadGogMediaAsync(Game game, long productId, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
@@ -211,19 +494,37 @@ namespace Arcadia.Media
 
             try
             {
+                string? lastFailure = null;
                 foreach (string query in queries)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     using var response = await _client.GetAsync($"https://api.screenscraper.fr/api2/jeuInfos.php?{query}", cancellationToken);
-                    if (!response.IsSuccessStatusCode) continue;
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        string body = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
+                        lastFailure = DescribeScreenScraperFailure(response.StatusCode, body);
+                        continue;
+                    }
                     var json = JObject.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
                     if (json["response"]?["jeu"]?["medias"] is not JArray media || media.Count == 0) continue;
                     await ApplyScreenScraperMediaAsync(game, outcome, media, cancellationToken);
                     return;
                 }
+                if (lastFailure != null) AddError(outcome, lastFailure);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception ex) { AddError(outcome, "ScreenScraper could not be reached: " + ex.Message); }
+        }
+
+        private static string DescribeScreenScraperFailure(HttpStatusCode statusCode, string body)
+        {
+            string detail = body.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (detail.Length > 160) detail = detail[..160];
+            string message = $"ScreenScraper request failed (HTTP {(int)statusCode})";
+            message += detail.Length > 0 ? ": " + detail : ".";
+            if (statusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+                message += " Check the ScreenScraper developer credentials in Settings > Media & Artwork.";
+            return message;
         }
 
         private async Task ApplyScreenScraperMediaAsync(Game game, MediaDownloadOutcome outcome, JArray media, CancellationToken cancellationToken)
@@ -327,14 +628,12 @@ namespace Arcadia.Media
                 return "No new artwork downloaded. " + outcome.Errors[0];
             bool needsVideoOnly = !needBox && !needFan && !needLogo && needVideo && Needs(game, "VideoPreviewPath", _settings.DownloadVideoPreview);
             if (needsVideoOnly)
-                return "Only the video theme is missing. Free Steam microtrailers are tried when a matching Steam game exists, and ScreenScraper is used when credentials are set. You can also use SET VIDEO THEME to pick a local video.";
-            bool hasAnySource = (game.LaunchType == LaunchType.Steam && !string.IsNullOrWhiteSpace(game.LauncherId)) ||
-                                game.LaunchType == LaunchType.GOG ||
-                                HasScreenScraperCredentials ||
-                                LibretroArtworkCatalog.GetRepository(game.Platform) != null;
-            return hasAnySource
-                ? "No new artwork found for this title. Try another title name or add ScreenScraper credentials in Settings > Media & Artwork."
-                : "No artwork source is available for this title. Use SET VIDEO THEME for a local video, or add ScreenScraper credentials in Settings > Media & Artwork.";
+                return "Only the video theme is missing. No free trailer was found for this title. Use SET VIDEO THEME to pick a local video, or add ScreenScraper developer credentials in Settings > Media & Artwork.";
+            string tried = outcome.SourcesTried.Count > 0
+                ? " Tried: " + string.Join(", ", outcome.SourcesTried.Distinct(StringComparer.OrdinalIgnoreCase)) + "."
+                : string.Empty;
+            return "No matching artwork was found for this title." + tried +
+                " Check the title name, or add ScreenScraper developer credentials in Settings > Media & Artwork.";
         }
 
         private static string ResolveSearchName(Game game)
@@ -366,12 +665,36 @@ namespace Arcadia.Media
             value.Equals("eboot.bin", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("eboot.elf", StringComparison.OrdinalIgnoreCase);
 
-        private static string? ScreenscraperSystemId(string? platform)
+        private static string NormalizePlatformKey(string? platform)
         {
-            if (string.IsNullOrWhiteSpace(platform)) return null;
+            if (string.IsNullOrWhiteSpace(platform)) return string.Empty;
             string key = new string(platform.Trim().ToLowerInvariant().Where(ch => char.IsLetterOrDigit(ch) || char.IsWhiteSpace(ch)).ToArray());
             key = string.Join(" ", key.Split(' ', StringSplitOptions.RemoveEmptyEntries));
             if (key.StartsWith("sony ", StringComparison.Ordinal)) key = key[5..].Trim();
+            return key;
+        }
+
+        private static bool IsPlayStationPlatform(string? platform)
+        {
+            string key = NormalizePlatformKey(platform);
+            return key is "playstation" or "playstation 1" or "ps1" or "psx" or "ps"
+                or "playstation 2" or "ps2"
+                or "playstation 3" or "ps3"
+                or "playstation 4" or "ps4"
+                or "playstation 5" or "ps5"
+                or "playstation portable" or "psp" or "ps portable"
+                or "playstation vita" or "ps vita" or "psvita" or "psv";
+        }
+
+        private static bool IsPlayStationStorePlatform(string? platform)
+        {
+            string key = NormalizePlatformKey(platform);
+            return key is "playstation 4" or "ps4" or "playstation 5" or "ps5";
+        }
+
+        private static string? ScreenscraperSystemId(string? platform)
+        {
+            string key = NormalizePlatformKey(platform);
             return key switch
             {
                 "playstation" or "playstation 1" or "ps1" or "psx" or "ps" => "57",
@@ -383,33 +706,6 @@ namespace Arcadia.Media
                 "playstation vita" or "ps vita" or "psvita" or "psv" => "62",
                 _ => null
             };
-        }
-
-        private async Task DownloadSteamTrailerAsync(Game game, MediaDownloadOutcome outcome, CancellationToken cancellationToken)
-        {
-            try
-            {
-                string? appId = null;
-                if (game.LaunchType == LaunchType.Steam && !string.IsNullOrWhiteSpace(game.LauncherId))
-                {
-                    string trimmedId = game.LauncherId.Trim();
-                    if (long.TryParse(trimmedId, out _)) appId = trimmedId;
-                }
-                if (appId == null)
-                {
-                    string searchName = ResolveSearchName(game);
-                    if (searchName.Length == 0 || IsGenericEbootTitle(searchName)) return;
-                    appId = await FindSteamAppIdAsync(searchName, cancellationToken);
-                }
-                if (appId == null) return;
-                string? videoUrl = await FindSteamMicrotrailerUrlAsync(appId, cancellationToken);
-                if (videoUrl == null) return;
-                string? video = await TryDownloadFirstAsync(game, outcome, "Video", cancellationToken, videoUrl);
-                if (Assign(game, outcome, "VideoPreviewPath", video, "video theme"))
-                    RecordProvider(outcome, "Steam trailer");
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception ex) { AddError(outcome, "Steam trailer could not be reached: " + ex.Message); }
         }
 
         private async Task<string?> FindSteamAppIdAsync(string gameName, CancellationToken cancellationToken)
@@ -522,7 +818,8 @@ namespace Arcadia.Media
             string[] editionSuffixes =
             {
                 " remastered", " remake", " definitive edition", " complete edition", " deluxe edition",
-                " game of the year edition", " directors cut", " enhanced edition", " special edition"
+                " digital deluxe edition", " game of the year edition", " directors cut", " enhanced edition",
+                " special edition", " standard edition", " ultimate edition", " gold edition", " premium edition"
             };
             foreach (string suffix in editionSuffixes)
                 if (candidate == wanted + suffix || wanted == candidate + suffix) return 80;
@@ -576,6 +873,11 @@ namespace Arcadia.Media
         private static void RecordProvider(MediaDownloadOutcome outcome, string provider)
         {
             if (!outcome.Providers.Contains(provider)) outcome.Providers.Add(provider);
+        }
+
+        private static void RecordSource(MediaDownloadOutcome outcome, string source)
+        {
+            if (!outcome.SourcesTried.Contains(source)) outcome.SourcesTried.Add(source);
         }
 
         private static string? FindUrl(JToken? token, params string[] preferredNames)
